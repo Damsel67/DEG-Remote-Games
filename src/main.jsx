@@ -1,4 +1,3 @@
-
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QRCodeSVG } from 'qrcode.react';
@@ -11,7 +10,6 @@ import './style.css';
 import './lobby-updates.css';
 import { supabase } from './supabase.js';
 import { sounds } from './sounds.js';
-import TugArena from './games/tug/TugArena.jsx';
 
 const initialQuestions = [
   { id: 1, category: 'Mathematics', difficulty: 'Easy', q: 'What is 8 × 7?', options: ['54', '56', '64', '48'], answer: 1 },
@@ -85,6 +83,9 @@ function playGameSound(type = 'reveal') {
       tone(520, 0, 0.2, 0.13);
       tone(660, 0.16, 0.22, 0.15);
       tone(820, 0.34, 0.35, 0.17);
+    } else if (type === 'heave') {
+      tone(190, 0, 0.16, 0.2, 'sawtooth');
+      tone(120, 0.07, 0.26, 0.2, 'triangle');
     } else if (type === 'win') {
       tone(523, 0, 0.25, 0.16);
       tone(659, 0.18, 0.25, 0.16);
@@ -94,6 +95,645 @@ function playGameSound(type = 'reveal') {
   } catch (error) {
     console.warn('Game sound unavailable:', error);
   }
+}
+
+/* =========================================
+   DEG TUG OF WAR ARENA (mascots, rope physics, effects)
+========================================= */
+
+const TugArena = (() => {
+  const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
+  // Pure maths for the tug-of-war scene: pose solver, rope shape, easing.
+  const GROUND = 300;
+  const ROPE_Y = 214;
+  const GRIP_F = 38; // front hand distance ahead of the feet
+  const GRIP_B = 22; // back hand
+  const MAX_ARM = 80;
+
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+  const easeOutBack = (t) => {
+    const c1 = 1.9, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+
+  // Rope height (world y) at world x. Slack makes it sag; tension makes it hum.
+  function ropeHeight(x, { xL, xR, slack, t, T, low }) {
+    const u = clamp((x - xL) / Math.max(1, xR - xL), 0, 1);
+    const prof = 4 * u * (1 - u);
+    const y = ROPE_Y + slack * prof + Math.sin(t * 38 + x * 0.09) * T * T * 1.7 * (0.35 + prof);
+    return lerp(y, GROUND - 7, low);
+  }
+
+  const geo = (l) => {
+    const hip = { x: -6 - 24 * l, y: -62 + 12 * Math.max(l, 0) };
+    const sh = { x: hip.x - 46 * Math.sin(l), y: hip.y - 46 * Math.cos(l) };
+    return { hip, sh };
+  };
+
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+  // Everything is in the fighter's local space: feet at (0,0), facing +x.
+  // mode: 'pull' (hands on the rope), 'win' (arms up), 'fall' (flailing).
+  function solvePose({ lean, ropeFy, ropeBy, mode = 'pull', t = 0, i = 0, E = 0 }) {
+    let l = lean;
+    let g = geo(l);
+    if (mode === 'pull') {
+      // Lean back only as far as the arms can reach: the rope limits the lean.
+      for (let n = 0; n < 30; n++) {
+        const d = Math.hypot(GRIP_F - g.sh.x, ropeFy - g.sh.y);
+        if (d <= MAX_ARM || l < -0.45) break;
+        l -= 0.03;
+        g = geo(l);
+      }
+    }
+    const { hip, sh } = g;
+    const lift = mode === 'pull' ? Math.max(0, Math.sin(t * 5 + i * 0.9)) * 5 * E : 0;
+    const ff = { x: 14 + 16 * l, y: 0 };
+    const bf = { x: -22 - 22 * l, y: -lift };
+    const kf = { x: mid(hip, ff).x + 9, y: mid(hip, ff).y - 2 };
+    const kb = { x: mid(hip, bf).x - 3, y: mid(hip, bf).y + 4 };
+
+    let handF, handB, elF, elB;
+    const sF = { x: sh.x + 4, y: sh.y + 2 };
+    const sB = { x: sh.x - 4, y: sh.y + 2 };
+    if (mode === 'win') {
+      const w = Math.sin(t * 9 + i) * 6;
+      handF = { x: sh.x + 24, y: sh.y - 50 + w };
+      handB = { x: sh.x - 12, y: sh.y - 54 - w };
+      elF = { x: mid(sF, handF).x + 10, y: mid(sF, handF).y + 4 };
+      elB = { x: mid(sB, handB).x - 10, y: mid(sB, handB).y + 4 };
+    } else if (mode === 'fall') {
+      const w = Math.sin(t * 14 + i) * 8;
+      handF = { x: sh.x + 34, y: sh.y + 16 + w };
+      handB = { x: sh.x + 22, y: sh.y - 8 - w };
+      elF = { x: mid(sF, handF).x, y: mid(sF, handF).y + 10 };
+      elB = { x: mid(sB, handB).x, y: mid(sB, handB).y - 8 };
+    } else {
+      handF = { x: GRIP_F, y: ropeFy };
+      handB = { x: GRIP_B, y: ropeBy };
+      const bend = (s, h) => 6 + 14 * (1 - clamp(Math.hypot(h.x - s.x, h.y - s.y) / MAX_ARM, 0, 1));
+      elF = { x: mid(sF, handF).x - 3, y: mid(sF, handF).y + bend(sF, handF) };
+      elB = { x: mid(sB, handB).x - 3, y: mid(sB, handB).y + bend(sB, handB) };
+    }
+    const wob = Math.sin(t * 8 + i) * 0.08 * E;
+    const ang = l * 0.7 + wob;
+    const head = { x: sh.x - 27 * Math.sin(ang), y: sh.y - 27 * Math.cos(ang), rot: -l * 35 + wob * 30 };
+    return { lean: l, hip, sh, head, ff, bf, kf, kb, sF, sB, handF, handB, elF, elB };
+  }
+
+
+  const TEAM = {
+    red: { main: '#E5484D', dark: '#9E2229', label: 'RED' },
+    blue: { main: '#3B6FE0', dark: '#1F3F96', label: 'BLUE' },
+  };
+  const FONT = "'Bangers','Permanent Marker',Impact,'Arial Black',sans-serif";
+
+  const hash = (s) => {
+    let h = 0;
+    for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0;
+    return Math.abs(h);
+  };
+
+  const HAIR = [
+    'M-18 -8 L-25 -25 L-11 -16 L-8 -33 L0 -19 L8 -35 L12 -17 L27 -27 L20 -8',
+    'M-4 -20 C-14 -40 4 -44 2 -30 C10 -46 20 -36 9 -22 C22 -30 26 -18 15 -12 M-14 -16 C-24 -26 -20 -34 -10 -26',
+    'M-20 -10 C-31 -22 -16 -31 -14 -22 M-6 -20 C-9 -39 4 -37 2 -22 M10 -20 C16 -37 29 -28 18 -14 M-12 -18 C-23 -35 -31 -23 -22 -12',
+  ];
+
+  const X = 'M-3.6 -3.6L3.6 3.6M3.6 -3.6L-3.6 3.6';
+  const tube = (cls, w = 11, inner = 5.5) => (
+    <>
+      <path className={cls} fill="none" stroke="#111" strokeWidth={w} strokeLinecap="round" />
+      <path className={cls} fill="none" stroke="#fff" strokeWidth={inner} strokeLinecap="round" />
+    </>
+  );
+
+  // One doodle fighter. All class names are prefixed "dg-" so they can never
+  // collide with the rest of the app's stylesheet.
+  function Fighter({ team, index, name, seed }) {
+    const c = TEAM[team];
+    const label = String(name || '').toUpperCase().slice(0, 8);
+    const initial = (String(name || '?').trim()[0] || '?').toUpperCase();
+    const lw = Math.max(34, label.length * 8.4 + 14);
+    const band = seed % 3;
+    return (
+      <g data-dg-rig="" data-team={team} data-index={index}>
+        <ellipse className="dg-shadow" rx="34" ry="6" fill="#111" opacity=".16" />
+        <g className="dg-flip" transform={team === 'red' ? 'scale(1 1)' : 'scale(-1 1)'}>
+          <g className="dg-fall">
+            {tube('dg-legB')}
+            <ellipse className="dg-footB" rx="12" ry="6" fill="#FFD21F" stroke="#111" strokeWidth="3" />
+            {tube('dg-armB', 10, 4.5)}
+            <path className="dg-torso" fill="none" stroke="#111" strokeWidth="38" strokeLinecap="round" />
+            <path className="dg-torso" fill="none" stroke={c.main} strokeWidth="31" strokeLinecap="round" />
+            <text className="dg-letter" textAnchor="middle" dy="7" fontSize="21" fill="#fff" stroke="#111"
+              strokeWidth="3.5" paintOrder="stroke" fontFamily={FONT}>{initial}</text>
+            <circle className="dg-shorts" r="13" fill={c.dark} stroke="#111" strokeWidth="3" />
+            {tube('dg-legF')}
+            <ellipse className="dg-footF" rx="12" ry="6" fill="#FFD21F" stroke="#111" strokeWidth="3" />
+            <g className="dg-head">
+              <path d="M0 -22C13 -23 23 -13 22 0C21 13 12 22 -1 22C-14 23 -23 12 -22 -1C-22 -14 -12 -21 0 -22Z"
+                fill="#fff" stroke="#111" strokeWidth="3.2" strokeLinejoin="round" />
+              <path d={HAIR[seed % 3]} fill="none" stroke="#111" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
+              {band > 0 && <path d="M-21 -7Q0 -17 21 -7" fill="none" stroke="#111" strokeWidth="9" strokeLinecap="round" />}
+              {band > 0 && <path d="M-21 -7Q0 -17 21 -7" fill="none" stroke={band === 1 ? '#FFD21F' : '#F5A6B8'} strokeWidth="4.6" strokeLinecap="round" />}
+              <circle cx="-4" cy="8" r="4.5" fill="#F5A6B8" />
+              <path d="M22 0 Q27 3 21 6" fill="none" stroke="#111" strokeWidth="2.6" strokeLinecap="round" />
+              <path d="M-4 -12L7 -8M9 -9L20 -13" stroke="#111" strokeWidth="3" strokeLinecap="round" />
+              <path d={X} transform="translate(3 -3)" stroke="#111" strokeWidth="2.8" strokeLinecap="round" />
+              <path d={X} transform="translate(15 -4)" stroke="#111" strokeWidth="2.8" strokeLinecap="round" />
+              <g className="dg-m-grin">
+                <path className="dg-tongue" d="M8 13Q9 27 16 22Q17 15 14 12Z" fill="#F5A6B8" stroke="#111" strokeWidth="2.2" strokeLinejoin="round" />
+                <path d="M1 10Q10 18 20 8" fill="none" stroke="#111" strokeWidth="3" strokeLinecap="round" />
+              </g>
+              <g className="dg-m-clench" display="none">
+                <path d="M1 9L19 7L20 15L2 16Z" fill="#fff" stroke="#111" strokeWidth="2.6" strokeLinejoin="round" />
+                <path d="M6 8V15.5M11 7.5V15M15.5 7V14.6" stroke="#111" strokeWidth="1.8" />
+              </g>
+              <g className="dg-m-yell" display="none">
+                <path d="M0 8Q10 4 20 8Q19 21 10 21Q1 20 0 8Z" fill="#111" stroke="#111" strokeWidth="2.4" strokeLinejoin="round" />
+                <path d="M4 18Q10 12 16 18Q10 22 4 18Z" fill="#F5A6B8" />
+              </g>
+              <g className="dg-m-ooh" display="none">
+                <ellipse cx="10" cy="14" rx="5" ry="6" fill="#111" />
+              </g>
+            </g>
+            {tube('dg-armF', 10, 4.5)}
+            <g className="dg-stars" display="none">
+              {[0, 1, 2].map((k) => (
+                <path key={k} className="dg-star" d="M0-6L1.8-1.9H6L2.6.8L3.8 5L0 2.6L-3.8 5L-2.6.8L-6-1.9H-1.8Z"
+                  fill="#FFD21F" stroke="#111" strokeWidth="1.5" strokeLinejoin="round" />
+              ))}
+            </g>
+          </g>
+        </g>
+        <g className="dg-label" transform="translate(0 28)">
+          <rect x={-lw / 2} y="-12" width={lw} height="22" rx="6" fill="#fff" stroke="#111" strokeWidth="2.5" />
+          <rect x={-lw / 2} y="-12" width="6" height="22" rx="3" fill={c.main} stroke="#111" strokeWidth="2.5" />
+          <text textAnchor="middle" dy="4.5" dx="2" fontSize="12.5" fontWeight="800" fill="#111" fontFamily="Arial,sans-serif">{label}</text>
+        </g>
+      </g>
+    );
+  }
+
+  function Hands({ fighters }) {
+    return (
+      <g>
+        {fighters.map(({ team, index }) =>
+          ['F', 'B'].map((h) => (
+            <circle key={team + index + h} data-dg-hand={`${team}-${index}-${h}`} r="7.5" fill="#fff" stroke="#111" strokeWidth="3" />
+          )),
+        )}
+      </g>
+    );
+  }
+
+  function Pool() {
+    return (
+      <g pointerEvents="none">
+        {Array.from({ length: 70 }, (_, k) => (
+          <circle key={k} className="dg-pp" r="0" opacity="0" stroke="#111" strokeWidth="1.8" />
+        ))}
+        {Array.from({ length: 12 }, (_, k) => (
+          <line key={k} className="dg-sl" stroke="#111" strokeWidth="3.5" strokeLinecap="round" opacity="0" />
+        ))}
+      </g>
+    );
+  }
+
+
+  const Background = React.memo(function Background({ W, cx, range }) {
+    const X0 = -700, X1 = W + 700;
+    const ground = useMemo(() => {
+      let d = `M${X0} ${GROUND}`;
+      for (let x = X0, k = 0; x < X1; x += 50, k++) d += ` Q${x + 25} ${GROUND + (k % 2 ? -3 : 3)} ${x + 50} ${GROUND + ((k * 7) % 3) - 1}`;
+      return d;
+    }, [W]);
+    const stripes = useMemo(() => Array.from({ length: Math.ceil((X1 - X0) / 140) }, (_, k) => X0 + k * 140), [W]);
+    const banner = (x, team) => (
+      <g key={team}>
+        <line x1={x} y1="62" x2={x} y2={GROUND} stroke={TEAM[team].main} strokeWidth="3" strokeDasharray="3 9" strokeLinecap="round" opacity=".55" />
+        <path d={`M${x - 58} 62H${x + 58}V106L${x} 96L${x - 58} 106Z`} fill={TEAM[team].main} stroke="#111" strokeWidth="3.5" strokeLinejoin="round" />
+        <text x={x} y="88" textAnchor="middle" fontSize="19" fill="#fff" stroke="#111" strokeWidth="4" paintOrder="stroke" fontFamily={FONT} letterSpacing="1.5">{TEAM[team].label} WINS</text>
+        <ellipse cx={x} cy={GROUND + 11} rx="22" ry="7" fill={TEAM[team].main} stroke="#111" strokeWidth="3" />
+      </g>
+    );
+    return (
+      <g>
+        <rect x={X0} y={GROUND} width={X1 - X0} height="90" fill="#fff" />
+        {stripes.map((x) => <rect key={x} x={x} y={GROUND} width="70" height="90" fill="#F3F3F3" />)}
+        <path d={ground} fill="none" stroke="#111" strokeWidth="4" strokeLinecap="round" />
+        <ellipse cx={cx} cy={GROUND + 11} rx="72" ry="10" fill="none" stroke="#111" strokeWidth="2.5" strokeDasharray="10 8" opacity=".7" />
+        <line x1={cx} y1={GROUND + 4} x2={cx} y2="112" stroke="#111" strokeWidth="4" strokeDasharray="12 9" strokeLinecap="round" opacity=".85" />
+        <text x={cx} y="352" textAnchor="middle" fontSize="20" fill="#111" fontFamily={FONT} letterSpacing="2">CENTRE LINE</text>
+        {banner(cx - range, 'red')}
+        {banner(cx + range, 'blue')}
+      </g>
+    );
+  });
+
+
+  const HEAVE_LEN = 1.7;
+  const POPS = { win: ['HEAVE!', 'YANK!', 'HNNNG!', 'PULL!!'], lose: ['WHOA!', 'NOOO!', 'AAAH!', 'OOF!'] };
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const CONF = ['#FFD21F', '#F5A6B8', '#E5484D', '#3B6FE0', '#111', '#fff'];
+  const f = (n) => n.toFixed(1);
+  // Inline styles beat any stylesheet, so global CSS in the host app can never move the rope.
+  const LOCK = { transform: 'none', translate: 'none', rotate: 'none', scale: 'none', animation: 'none', position: 'static' };
+
+  // The scene zooms in when teams are small so the characters stay big.
+  const pickLayout = (n, compact) => {
+    if (compact) return { W: 700, cx: 350, range: 80, gap: 100, sc: n <= 2 ? 1 : 0.9, sp: 66 };
+    if (n <= 2) return { W: 960, cx: 480, range: 115, gap: 130, sc: 1.08, sp: 84 };
+    if (n === 3) return { W: 1060, cx: 530, range: 122, gap: 132, sc: 1, sp: 78 };
+    if (n === 4) return { W: 1100, cx: 550, range: 125, gap: 134, sc: 0.92, sp: 72 };
+    return { W: 1200, cx: 600, range: 130, gap: 136, sc: 0.84, sp: 64 };
+  };
+
+  const CSS = `
+  .deg-arena{position:relative;width:100%;background:#fff;border:3px solid #111;border-radius:18px;overflow:hidden;box-shadow:4px 5px 0 #111}
+  .deg-arena svg{display:block;width:100%;height:auto;max-height:64vh;overflow:visible}
+  .deg-pop{font-family:${FONT};letter-spacing:2px;stroke:#111;stroke-width:9px;paint-order:stroke;stroke-linejoin:round;
+    transform-box:fill-box;transform-origin:center;animation:degPop 1.3s cubic-bezier(.2,1.5,.4,1) both}
+  @keyframes degPop{0%{transform:scale(.2) rotate(-14deg);opacity:0}14%{transform:scale(1.3) rotate(-6deg);opacity:1}28%{transform:scale(1) rotate(-6deg)}78%{opacity:1}100%{transform:scale(1.1) rotate(-4deg) translateY(-16px);opacity:0}}
+  .deg-danger{font-family:${FONT};letter-spacing:3px;fill:#F5A6B8;stroke:#111;stroke-width:7px;paint-order:stroke;stroke-linejoin:round;
+    transform-box:fill-box;transform-origin:center;animation:degDanger .35s ease-in-out infinite alternate}
+  @keyframes degDanger{from{transform:scale(1) rotate(-3deg)}to{transform:scale(1.18) rotate(3deg)}}
+  .deg-arena-labels{display:flex;justify-content:space-between;gap:8px;padding:8px 14px 10px;border-top:3px solid #111;font-weight:900;font-size:12px;letter-spacing:.5px}
+  .deg-arena-labels span{white-space:nowrap}
+  @media (max-width:560px){.deg-arena-labels{font-size:9.5px;padding:6px 8px 8px}}
+  `;
+
+  function puff(S, x, y, o = {}) {
+    if (S.parts.length > 68) S.parts.shift();
+    S.parts.push({ x, y, vx: 0, vy: 0, g: 0, r0: 6, r1: 20, life: 0.7, age: 0, fill: '#F3F3F3', ...o });
+  }
+
+  function TugArena({
+    rope = 50, redScore = 0, blueScore = 0, phase = 'question', winner = null,
+    redPlayers = [], bluePlayers = [], reducedMotion, onHeave,
+  }) {
+    const wrap = useRef(null);
+    const svgRef = useRef(null);
+    const [compact, setCompact] = useState(false);
+    const [pops, setPops] = useState([]);
+
+    const max = compact ? 3 : 5;
+    const prep = (list, team) =>
+      (list.length ? list : [{ id: team + '-ph', name: 'DEG' }]).slice(0, max)
+        .map((p, i) => ({ id: p.id || `${team}-${i}`, name: p.name || 'Player', seed: hash(p.id || p.name) + i }));
+    const reds = prep(redPlayers, 'red');
+    const blues = prep(bluePlayers, 'blue');
+    const L = { ...pickLayout(Math.max(reds.length, blues.length), compact), H: 352, Y0: 18 };
+    const reduced = reducedMotion ?? (typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const layoutKey = L.W + '|' + L.sc + '|' + reds.map((p) => p.id + p.name).join() + '|' + blues.map((p) => p.id + p.name).join();
+
+    const propsRef = useRef({});
+    propsRef.current = { rope, phase, winner, reds, blues, L, reduced, onHeave };
+    const rigsRef = useRef([]);
+    const poolRef = useRef({ pp: [], sl: [] });
+    const sim = useRef({
+      t: 0, shift: (rope - 50) / 50 * L.range, vel: 0, lastRope: rope, ev: null, shake: 0,
+      parts: [], lines: [], winTeam: null, winT0: 0, flagX: L.cx, stands: { red: [], blue: [] }, popTimer: 0, conf: 0,
+    });
+
+    useEffect(() => {
+      if (document.getElementById('deg-fonts')) return;
+      const l = document.createElement('link');
+      l.id = 'deg-fonts'; l.rel = 'stylesheet';
+      l.href = 'https://fonts.googleapis.com/css2?family=Bangers&display=swap';
+      document.head.appendChild(l);
+    }, []);
+
+    useLayoutEffect(() => {
+      const el = wrap.current;
+      const ro = new ResizeObserver(() => setCompact(el.clientWidth < 560));
+      ro.observe(el);
+      setCompact(el.clientWidth < 560);
+      return () => ro.disconnect();
+    }, []);
+
+    useLayoutEffect(() => {
+      const svg = svgRef.current;
+      rigsRef.current = [...svg.querySelectorAll('[data-dg-rig]')].map((el) => {
+        const team = el.dataset.team, index = +el.dataset.index;
+        const q = (c) => [...el.querySelectorAll('.' + c)];
+        const one = (c) => el.querySelector('.' + c);
+        const hand = (h) => svg.querySelector(`[data-dg-hand="${team}-${index}-${h}"]`);
+        return {
+          el, team, index, mouth: '',
+          shadow: one('dg-shadow'), fall: one('dg-fall'), head: one('dg-head'), label: one('dg-label'),
+          legB: q('dg-legB'), legF: q('dg-legF'), armB: q('dg-armB'), armF: q('dg-armF'), torso: q('dg-torso'),
+          footB: one('dg-footB'), footF: one('dg-footF'), shorts: one('dg-shorts'), letter: one('dg-letter'),
+          stars: one('dg-stars'), starEls: q('dg-star'), tongue: one('dg-tongue'),
+          mouths: { grin: one('dg-m-grin'), clench: one('dg-m-clench'), yell: one('dg-m-yell'), ooh: one('dg-m-ooh') },
+          handF: hand('F'), handB: hand('B'),
+        };
+      });
+      const lock = ['transform', 'translate', 'rotate', 'scale', 'offset-path', 'animation'];
+      svg.querySelectorAll('.dg-rope, [data-dg-hand], .dg-pp, .dg-sl').forEach((e) => lock.forEach((k) => e.style.setProperty(k, 'none', 'important')));
+      poolRef.current = { pp: [...svg.querySelectorAll('.dg-pp')], sl: [...svg.querySelectorAll('.dg-sl')] };
+      const S = sim.current;
+      S.shift = (propsRef.current.rope - 50) / 50 * propsRef.current.L.range;
+      S.vel = 0;
+      frame(0.0001);
+    }, [layoutKey]);
+
+    // The rope moved: start a pull.
+    useEffect(() => {
+      const S = sim.current, P = propsRef.current;
+      const delta = rope - S.lastRope;
+      S.lastRope = rope;
+      if (!delta) return;
+      const team = delta < 0 ? 'red' : 'blue', other = team === 'red' ? 'blue' : 'red';
+      const power = clamp(Math.abs(delta) / 8, 0.6, 3);
+      S.ev = { team, power, t0: S.t, dust: 0 };
+      S.shake = P.reduced ? 0 : 0.5 + 0.25 * power;
+      const wdir = team === 'red' ? 1 : -1;
+      if (!P.reduced) {
+        for (let k = 0; k < 8; k++) S.lines.push({ x: S.flagX + wdir * rand(-10, 40), y: rand(ROPE_Y - 70, ROPE_Y + 55), len: rand(60, 130), dx: -wdir, age: 0, life: 0.55 });
+      }
+      const sx = (tm) => S.stands[tm][Math.min(1, S.stands[tm].length - 1)] ?? P.L.cx;
+      setPops([
+        { key: 'w' + S.t, x: sx(team), y: GROUND - 175, text: pick(POPS.win), team, delay: 0 },
+        { key: 'l' + S.t, x: sx(other), y: GROUND - 150, text: pick(POPS.lose), team: other, delay: 0.25 },
+      ]);
+      clearTimeout(S.popTimer);
+      S.popTimer = setTimeout(() => setPops([]), 1800);
+      P.onHeave?.(team, power);
+    }, [rope]);
+
+    function frame(dt) {
+      const P = propsRef.current, S = sim.current, { L } = P;
+      const rigs = rigsRef.current;
+      if (!rigs.length) return;
+      const sc = L.sc;
+      S.t += dt;
+      const t = S.t;
+
+      // Rope and both teams slide on a spring, so pulls overshoot and settle.
+      const target = (P.rope - 50) / 50 * L.range;
+      S.vel += ((target - S.shift) * 70 - S.vel * 9) * dt;
+      S.shift += S.vel * dt;
+
+      const win = P.winner === 'red' || P.winner === 'blue' ? P.winner : P.rope <= 0 ? 'red' : P.rope >= 100 ? 'blue' : null;
+      if (win !== S.winTeam) { S.winTeam = win; S.winT0 = t; S.conf = 0; }
+      const tw = win ? t - S.winT0 : 0;
+      const E = P.phase === 'question' ? 1 : P.phase === 'reveal' ? 0.45 : 0.25;
+
+      let ev = S.ev, p = 2;
+      if (ev) { p = (t - ev.t0) / HEAVE_LEN; if (p >= 1) { S.ev = ev = null; } }
+      const pe = ev ? Math.sin(Math.PI * clamp(p / 0.85, 0, 1)) : 0;
+      const T = win ? 0 : clamp(0.3 + 0.4 * E + 0.3 * pe, 0, 1);
+      const slack = win ? 10 : lerp(34, 3, T);
+      const low = win ? easeOut(clamp(tw / 0.5, 0, 1)) : 0;
+      const flagX = L.cx + S.shift;
+      S.flagX = flagX;
+
+      const rigMap = {};
+      rigs.forEach((r) => { rigMap[r.team + r.index] = r; });
+      const list = [];
+      S.stands = { red: [], blue: [] };
+      let xL = Infinity, xR = -Infinity;
+      for (const team of ['red', 'blue']) {
+        const fd = team === 'red' ? 1 : -1;
+        (team === 'red' ? P.reds : P.blues).forEach((_, i) => {
+          const x = flagX - fd * (L.gap + i * L.sp) - S.vel * 0.012 * i;
+          S.stands[team].push(x);
+          list.push({ team, i, fd, x });
+          for (const g of [GRIP_F, GRIP_B]) { xL = Math.min(xL, x + fd * sc * g); xR = Math.max(xR, x + fd * sc * g); }
+        });
+      }
+      const ropeAt = (x) => ropeHeight(x, { xL, xR, slack, t, T, low });
+
+      const svg = svgRef.current;
+      if (ev && !P.reduced) {
+        const burst = (n, big) => list.forEach(({ team, fd, x }) => {
+          const mine = team === ev.team;
+          for (let k = 0; k < (mine ? n : Math.ceil(n / 2)); k++)
+            puff(S, x - fd * rand(-4, 22), GROUND - 4, { vx: -fd * rand(mine ? 30 : -10, mine ? 120 : 60) * (mine ? 1 : -1), vy: rand(-70, -20), r0: rand(5, 9), r1: rand(big ? 22 : 15, big ? 34 : 24), life: rand(0.55, 0.95) });
+        });
+        if (ev.dust === 0 && p > 0.22) { ev.dust = 1; burst(3, true); }
+        if (ev.dust === 1 && p > 0.5) { ev.dust = 2; burst(2, false); }
+      }
+      if (win && !P.reduced && S.conf < 60 && tw > 0.1) {
+        const n = Math.min(60 - S.conf, Math.ceil(dt * 120));
+        for (let k = 0; k < n; k++) S.parts.push({ x: rand(L.cx - L.W * 0.45, L.cx + L.W * 0.45), y: rand(-20, 40), vx: rand(-40, 40), vy: rand(60, 170), g: 40, r0: rand(3, 6), r1: rand(3, 6), life: rand(1.6, 2.6), age: 0, fill: CONF[(Math.random() * CONF.length) | 0], conf: true });
+        S.conf += n;
+      }
+
+      for (const { team, i, fd, x: sx } of list) {
+        const r = rigMap[team + i];
+        if (!r) continue;
+        const isW = win === team, isL = win && win !== team;
+        let lean = 0.08 + 0.2 * E + 0.05 * E * Math.sin(t * 7 + i * 1.1 + (team === 'blue' ? 1.7 : 0));
+        if (ev) {
+          if (team === ev.team) {
+            const w = p < 0.2 ? -Math.sin(Math.PI * p / 0.2) * 0.22 : Math.sin(Math.PI * clamp((p - 0.2) / 0.65, 0, 1)) * (0.34 + 0.12 * Math.min(ev.power, 2));
+            lean += w;
+          } else lean -= 0.5 * pe * (0.7 + 0.3 * Math.min(ev.power, 2));
+        }
+        const mode = isW ? 'win' : isL ? 'fall' : 'pull';
+        if (isW) lean = 0.05;
+        if (isL) lean = -0.1;
+        const rf = (ropeAt(sx + fd * sc * GRIP_F) - GROUND) / sc, rb = (ropeAt(sx + fd * sc * GRIP_B) - GROUND) / sc;
+        const q = solvePose({ lean, ropeFy: rf, ropeBy: rb, mode, t: t + i * 0.3, i, E });
+
+        let J = 0, fallA = 0, fy = 0, slide = 0;
+        if (isW) J = -Math.abs(Math.sin(t * 6.5 + i * 0.8)) * 26 * clamp(tw / 0.3, 0, 1);
+        if (isL) {
+          const u = clamp((tw - 0.05 - i * 0.08) / 0.6, 0, 1);
+          fallA = 88 * easeOutBack(u); fy = -14 * u; slide = 16 * clamp(tw / 0.5, 0, 1);
+        }
+        r.el.setAttribute('transform', `translate(${f(sx + slide * sc * fd)} ${f(GROUND + sc * (J + fy))}) scale(${f(sc)})`);
+        r.shadow.setAttribute('transform', `translate(0 ${f(-J - fy)}) scale(${f(1 + J / 140)} 1)`);
+        r.fall.setAttribute('transform', `rotate(${f(fallA)})`);
+        r.label.setAttribute('transform', `translate(0 ${f(28 - J - fy + (isL ? 8 : 0))})`);
+
+        const set = (els, d) => els.forEach((e) => e.setAttribute('d', d));
+        const pt = (o) => `${f(o.x)} ${f(o.y)}`;
+        set(r.legB, `M${pt(q.hip)}Q${pt(q.kb)} ${pt(q.bf)}`);
+        set(r.legF, `M${pt(q.hip)}Q${pt(q.kf)} ${pt(q.ff)}`);
+        set(r.torso, `M${pt(q.hip)}L${pt(q.sh)}`);
+        set(r.armB, `M${pt(q.sB)}Q${pt(q.elB)} ${pt(q.handB)}`);
+        set(r.armF, `M${pt(q.sF)}Q${pt(q.elF)} ${pt(q.handF)}`);
+        r.footB.setAttribute('cx', f(q.bf.x - 2)); r.footB.setAttribute('cy', f(q.bf.y - 3));
+        r.footF.setAttribute('cx', f(q.ff.x + 3)); r.footF.setAttribute('cy', f(q.ff.y - 3));
+        r.shorts.setAttribute('cx', f(q.hip.x)); r.shorts.setAttribute('cy', f(q.hip.y + 2));
+        const mx = (q.hip.x + q.sh.x) / 2, my = (q.hip.y + q.sh.y) / 2;
+        r.letter.setAttribute('transform', `translate(${f(mx)} ${f(my)}) rotate(${f(-q.lean * 57.3)}) scale(${fd} 1)`);
+        const shake = isL ? Math.sin(t * 28) * 8 : 0;
+        r.head.setAttribute('transform', `translate(${pt(q.head)}) rotate(${f(q.head.rot + shake)})`);
+        r.tongue.setAttribute('transform', `rotate(${f(Math.sin(t * 6 + i) * 12)} 10 12)`);
+
+        let m = 'grin';
+        if (isL) m = 'ooh';
+        else if (isW) m = Math.sin(t * 8 + i) > 0 ? 'yell' : 'grin';
+        else if (ev && p < 0.9) m = team === ev.team ? (p > 0.15 ? 'yell' : 'clench') : 'ooh';
+        else if (P.phase === 'question') m = 'clench';
+        if (r.mouth !== m) {
+          for (const k in r.mouths) r.mouths[k].setAttribute('display', k === m ? 'inline' : 'none');
+          r.mouth = m;
+        }
+        r.stars.setAttribute('display', isL && fallA > 60 ? 'inline' : 'none');
+        if (isL) {
+          r.stars.setAttribute('transform', `translate(${f(q.head.x)} ${f(q.head.y - 32)})`);
+          r.starEls.forEach((s, k) => { const a = t * 5 + k * 2.09; s.setAttribute('transform', `translate(${f(Math.cos(a) * 26)} ${f(Math.sin(a) * 7)})`); });
+        }
+
+        // Hands live in world space so they sit on top of the rope.
+        for (const [el, h] of [[r.handF, q.handF], [r.handB, q.handB]]) {
+          el.setAttribute('display', isL ? 'none' : 'inline');
+          el.setAttribute('r', f(7.5 * sc));
+          el.setAttribute('cx', f(sx + fd * sc * h.x)); el.setAttribute('cy', f(GROUND + sc * (J + h.y)));
+        }
+        if (!win && E >= 1 && !P.reduced && Math.random() < dt * 2.2)
+          puff(S, sx + fd * sc * (q.head.x - 4), GROUND + sc * q.head.y - 12, { vx: -fd * rand(20, 55), vy: rand(-110, -50), g: 420, r0: 3.5, r1: 3, life: 0.7, fill: '#9BD8FF' });
+      }
+
+      // Rope, drawn from the same function the hands use, so it always meets them.
+      const pts = [];
+      for (let k = 0; k <= 48; k++) { const x = lerp(xL - 1000, xR + 1000, k / 48); pts.push(`${f(x)},${f(ropeAt(x))}`); }
+      const d = pts.join(' ');
+      svg.querySelectorAll('.dg-rope').forEach((e) => e.setAttribute('points', d));
+      svg.querySelector('.dg-twist').setAttribute('stroke-dashoffset', f(-(t * 40 * (0.2 + T) * (S.vel < 0 ? 1 : -1)) + S.shift));
+
+      const fy2 = ropeAt(flagX);
+      svg.querySelector('.dg-flag').setAttribute('transform', `translate(${f(flagX)} ${f(fy2)})`);
+      svg.querySelector('.dg-cloth').setAttribute('transform', `rotate(${f(Math.sin(t * 5) * 6 * T - S.vel * 0.08)} 0 4)`);
+
+      const dt2 = !win && P.rope <= 18 ? 'blue' : !win && P.rope >= 82 ? 'red' : null;
+      const dg = svg.querySelector('.dg-danger');
+      if (dt2) { dg.setAttribute('display', 'inline'); dg.setAttribute('transform', `translate(${f(S.stands[dt2][0] ?? L.cx)} ${GROUND - 200})`); }
+      else dg.setAttribute('display', 'none');
+
+      for (const q of S.parts) { q.age += dt; q.vy += q.g * dt; q.x += q.vx * dt; q.y += q.vy * dt; }
+      S.parts = S.parts.filter((q) => q.age < q.life);
+      const { pp, sl } = poolRef.current;
+      pp.forEach((c, k) => {
+        const q = S.parts[k];
+        if (!q) { if (c.getAttribute('opacity') !== '0') c.setAttribute('opacity', '0'); return; }
+        const u = q.age / q.life;
+        c.setAttribute('cx', f(q.x)); c.setAttribute('cy', f(q.y)); c.setAttribute('r', f(lerp(q.r0, q.r1, u)));
+        c.setAttribute('fill', q.fill); c.setAttribute('opacity', f(q.conf ? 1 - Math.max(0, u - 0.7) * 3.3 : 1 - u));
+      });
+      for (const l of S.lines) { l.age += dt; l.x += l.dx * 260 * dt; }
+      S.lines = S.lines.filter((l) => l.age < l.life);
+      sl.forEach((e, k) => {
+        const l = S.lines[k];
+        if (!l) { if (e.getAttribute('opacity') !== '0') e.setAttribute('opacity', '0'); return; }
+        const sgn = -l.dx;
+        e.setAttribute('x1', f(l.x)); e.setAttribute('x2', f(l.x + sgn * l.len)); e.setAttribute('y1', f(l.y)); e.setAttribute('y2', f(l.y));
+        e.setAttribute('opacity', f(0.65 * (1 - l.age / l.life)));
+      });
+
+      S.shake = Math.max(0, S.shake - dt * 1.6);
+      const a = P.reduced ? 0 : S.shake * 6;
+      svg.querySelector('.dg-world').setAttribute('transform', `translate(${f((Math.random() - 0.5) * a)} ${f((Math.random() - 0.5) * a * 0.6)})`);
+    }
+
+    useEffect(() => {
+      let raf, last = performance.now();
+      const loop = (now) => { raf = requestAnimationFrame(loop); frame(Math.min(0.05, (now - last) / 1000)); last = now; };
+      raf = requestAnimationFrame(loop);
+      return () => cancelAnimationFrame(raf);
+    }, []);
+
+    const fighters = [...reds.map((p, i) => ({ ...p, team: 'red', index: i })), ...blues.map((p, i) => ({ ...p, team: 'blue', index: i }))];
+    return (
+      <div className="deg-arena" ref={wrap}>
+        <style>{CSS}</style>
+        <svg ref={svgRef} viewBox={`0 ${L.Y0} ${L.W} ${L.H}`} role="img" aria-label="Tug of war arena">
+          <g className="dg-world">
+            <Background W={L.W} cx={L.cx} range={L.range} />
+            {fighters.map((p) => <Fighter key={p.team + p.id} team={p.team} index={p.index} name={p.name} seed={p.seed} />)}
+            <polyline className="dg-rope" style={LOCK} fill="none" stroke="#111" strokeWidth="14" strokeLinecap="round" strokeLinejoin="round" />
+            <polyline className="dg-rope" style={LOCK} fill="none" stroke="#B97A3D" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round" />
+            <polyline className="dg-rope dg-twist" style={LOCK} fill="none" stroke="#F0C98A" strokeWidth="9" strokeDasharray="5 9" strokeLinejoin="round" />
+            <g className="dg-flag">
+              <g className="dg-cloth">
+                <path d="M-11 4L11 4L11 38L0 29L-11 38Z" fill="#FFD21F" stroke="#111" strokeWidth="3.5" strokeLinejoin="round" />
+                <path d="M-4 12L4 23M4 12L-4 23" stroke="#111" strokeWidth="2.6" strokeLinecap="round" />
+              </g>
+              <circle r="6.5" fill="#fff" stroke="#111" strokeWidth="3" />
+            </g>
+            <Hands fighters={fighters} />
+            <Pool />
+            <g className="dg-danger" display="none"><text className="deg-danger" textAnchor="middle" fontSize="38">DANGER!</text></g>
+            {pops.map((o) => (
+              <text key={o.key} className="deg-pop" x={o.x} y={o.y} textAnchor="middle" fontSize={compact ? 64 : 54}
+                fill={o.team === pops[0].team ? '#FFD21F' : '#F5A6B8'} style={{ animationDelay: o.delay + 's' }}>{o.text}</text>
+            ))}
+          </g>
+        </svg>
+        <div className="deg-arena-labels">
+          <span style={{ color: TEAM.red.main }}>RED · {redPlayers.length} PLAYERS · {redScore} PTS</span>
+          <span style={{ color: TEAM.blue.main }}>BLUE · {bluePlayers.length} PLAYERS · {blueScore} PTS</span>
+        </div>
+      </div>
+    );
+  }
+
+  return TugArena;
+})();
+
+/* =========================================
+   GAME ANIMATIONS AND STYLES
+========================================= */
+
+function GameStyles() {
+  return (
+    <style>{`
+      .countdown-urgent {
+        animation: countdownUrgent .45s infinite alternate;
+      }
+
+      @keyframes countdownUrgent {
+        from { transform: scale(1); }
+        to { transform: scale(1.17); }
+      }
+
+      .result-reveal {
+        animation: resultReveal .45s cubic-bezier(.2,.8,.2,1) both;
+      }
+
+      @keyframes resultReveal {
+        from { opacity: 0; transform: translateY(18px) scale(.97); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+
+      .answer-submitted {
+        background: #d8f5df !important;
+        border-color: #228b45 !important;
+      }
+
+      .result-team-card {
+        padding: 17px;
+        border-radius: 14px;
+        flex: 1;
+        min-width: 130px;
+      }
+
+      .result-team-card.red {
+        background: #ffe5e5;
+        color: #b82e38;
+      }
+
+      .result-team-card.blue {
+        background: #e4edff;
+        color: #2459ad;
+      }
+
+      .result-team-card strong {
+        display: block;
+        font-size: 32px;
+        margin-top: 5px;
+      }
+    `}</style>
+  );
 }
 
 /* =========================================
@@ -128,8 +768,6 @@ function TugOfWarPreview({ questions, onExit }) {
     return () => window.clearInterval(timer);
   }, [deadline, finished, phase]);
 
-  // Calculate the result when the 10-second timer expires.
-  // Do not add points here. Points are committed once in the reveal effect.
   useEffect(() => {
     if (finished || phase !== 'question' || timeLeft !== 0) return;
 
@@ -140,6 +778,11 @@ function TugOfWarPreview({ questions, onExit }) {
     const blueCorrect = correct && team === 'blue' ? 1 : 0;
 
     if (correct) {
+      setScores(previous => ({
+        ...previous,
+        [team]: previous[team] + 1
+      }));
+
       setRope(previous =>
         Math.max(0, Math.min(100, previous + (team === 'red' ? -8 : 8)))
       );
@@ -155,8 +798,9 @@ function TugOfWarPreview({ questions, onExit }) {
 
     setMessage('Time is up! Here are the results.');
     playGameSound('timeout');
+    window.setTimeout(() => playGameSound('reveal'), 250);
     setPhase('reveal');
-  }, [timeLeft, phase, finished, selected, question, round]);
+  }, [timeLeft, phase, finished]);
 
   useEffect(() => {
     if (phase !== 'reveal' || finished) return;
@@ -232,6 +876,8 @@ function TugOfWarPreview({ questions, onExit }) {
 
   return (
     <main className="wrap" style={{ paddingTop: 25, paddingBottom: 60 }}>
+      <GameStyles />
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <button className="back" onClick={onExit}><ArrowLeft size={16} /> Back</button>
         <span className="room-pill">GAME PREVIEW · NOT MULTIPLAYER</span>
@@ -279,7 +925,6 @@ function TugOfWarPreview({ questions, onExit }) {
           blueScore={scores.blue}
           timeLeft={timeLeft}
           phase={phase}
-          winner={winner === 'draw' ? null : winner}
           redPlayers={[
             { id: 'preview-red-1', name: 'AMINA' },
             { id: 'preview-red-2', name: 'DAVID' }
@@ -288,6 +933,9 @@ function TugOfWarPreview({ questions, onExit }) {
             { id: 'preview-blue-1', name: 'JAMES' },
             { id: 'preview-blue-2', name: 'GRACE' }
           ]}
+        
+          winner={winner === 'draw' ? null : winner}
+          onHeave={() => playGameSound('heave')}
         />
 
         <p style={{ textAlign: 'center', fontWeight: 900, marginTop: 12 }}>
@@ -489,6 +1137,7 @@ function TugOfWar({ room, players, currentUserId, isHost, questions, rounds, onE
 
     if (previousPhase.current === 'question' && gameState.phase === 'reveal') {
       playGameSound('timeout');
+      window.setTimeout(() => playGameSound('reveal'), 250);
 
       if (gameState.pendingWinner) {
         window.setTimeout(() => playGameSound('win'), 500);
@@ -599,11 +1248,15 @@ function TugOfWar({ room, players, currentUserId, isHost, questions, rounds, onE
       let winner = null;
 
       if (nextScores.red >= WINNING_SCORE || nextRope <= 0) winner = 'red';
+      if (nextScores.blue >= WINNING_SCORE || nextRope >= 100) winner = 'blue';
 
-      if (nextScores.blue >= WINNING_SCORE || nextRope >= 100) {
-        winner = winner === 'red'
-          ? (nextScores.red > nextScores.blue ? 'red' : nextScores.blue > nextScores.red ? 'blue' : 'draw')
-          : 'blue';
+      if (winner && nextScores.red >= WINNING_SCORE && nextScores.blue >= WINNING_SCORE) {
+        winner =
+          nextScores.red > nextScores.blue
+            ? 'red'
+            : nextScores.blue > nextScores.red
+              ? 'blue'
+              : 'draw';
       }
 
       if (state.round >= state.questions.length && !winner) {
@@ -804,6 +1457,7 @@ function TugOfWar({ room, players, currentUserId, isHost, questions, rounds, onE
   if (loading || !gameState) {
     return (
       <main className="wrap">
+        <GameStyles />
         <section className="panel" style={{ textAlign: 'center', marginTop: 40, padding: 40 }}>
           <h1>🪢 Preparing the rope...</h1>
           <p>{message}</p>
@@ -815,6 +1469,7 @@ function TugOfWar({ room, players, currentUserId, isHost, questions, rounds, onE
   if (finished) {
     return (
       <main className="wrap">
+        <GameStyles />
         <section className="panel" style={{ textAlign: 'center', marginTop: 40, padding: 35 }}>
           <div style={{ fontSize: 70 }}>🏆</div>
           <div className="eyebrow">BATTLE COMPLETE</div>
@@ -849,6 +1504,8 @@ function TugOfWar({ room, players, currentUserId, isHost, questions, rounds, onE
 
   return (
     <main className="wrap" style={{ paddingTop: 25, paddingBottom: 50 }}>
+      <GameStyles />
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <button className="back" onClick={returnToLobby}><ArrowLeft size={16} /> Lobby</button>
         <span className="room-pill">ROUND {currentRound} / {gameState.questions.length}</span>
@@ -896,10 +1553,11 @@ function TugOfWar({ room, players, currentUserId, isHost, questions, rounds, onE
           blueScore={blueScore}
           timeLeft={timeLeft}
           phase={phase}
-          winner={gameState.pendingWinner === 'draw' ? null : gameState.pendingWinner}
-          onHeave={() => playGameSound('reveal')}
           redPlayers={players.filter(player => player.team === 'red')}
           bluePlayers={players.filter(player => player.team === 'blue')}
+        
+          winner={gameState.pendingWinner === 'draw' ? null : gameState.pendingWinner}
+          onHeave={() => playGameSound('heave')}
         />
 
         <p style={{ textAlign: 'center', fontWeight: 900, marginTop: 12 }}>
