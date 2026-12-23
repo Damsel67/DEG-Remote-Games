@@ -1059,6 +1059,10 @@ function App() {
     new URLSearchParams(window.location.search).get('room') || ''
   );
   const [joinName, setJoinName] = useState('');
+  const [musicOn, setMusicOn] = useState(true);
+  const [effectsOn, setEffectsOn] = useState(true);
+  const [audioReady, setAudioReady] = useState(false);
+  const announcedPlayersRef = useRef(new Set());
 
   const isHost = Boolean(room?.hostId && currentUserId && room.hostId === currentUserId);
   const code = room?.code || '------';
@@ -1073,6 +1077,24 @@ function App() {
   }, [room]);
 
   const hostPlayer = player => player.userId === room?.hostId;
+
+  useEffect(() => {
+    sounds.setMusicEnabled(musicOn);
+    sounds.setEffectsEnabled(effectsOn);
+  }, [musicOn, effectsOn]);
+
+  useEffect(() => {
+    if (view === 'lobby') sounds.startMusic('lobby');
+    else if (view === 'game') sounds.startMusic('game');
+    else sounds.stopMusic();
+  }, [view, musicOn]);
+
+  async function enableAudio() {
+    await sounds.unlockAudio();
+    setAudioReady(true);
+    if (view === 'lobby') sounds.startMusic('lobby');
+    else if (view === 'game') sounds.startMusic('game');
+  }
 
   async function ensureSignedIn() {
     const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
@@ -1221,34 +1243,36 @@ function App() {
     }
   }
 
-  async function distributeTeams() {
+  async function distributeTeams(shuffle = false) {
     if (!room?.id || !isHost || isAssigning) return;
 
     const participants = players.filter(player => !hostPlayer(player));
-
-    if (participants.length < 2) {
-      setNotice('At least two participants are needed to assign teams.');
+    if (!participants.length) {
+      setNotice('Waiting for at least one player before assigning teams.');
+      return;
+    }
+    if (shuffle && participants.length < 2) {
+      setNotice('At least two players are needed to shuffle teams.');
+      return;
+    }
+    if (!shuffle && participants.every(player => player.team)) {
+      setNotice('Everyone already has a team. Use Shuffle Teams to rearrange them.');
       return;
     }
 
     setIsAssigning(true);
-    setNotice('The names are gathering. Team draw is starting...');
-
+    setNotice(shuffle ? 'Shuffling the teams...' : 'The team draw is starting...');
     const shuffled = [...participants].sort(() => Math.random() - 0.5);
     let remaining = [...shuffled];
-
     setOrbitPlayers(remaining);
 
     try {
       let redCount = 0;
       let blueCount = 0;
-
       for (let index = 0; index < shuffled.length; index++) {
-        await new Promise(resolve => window.setTimeout(resolve, 1250));
-
+        await new Promise(resolve => window.setTimeout(resolve, 650));
         const selected = shuffled[index];
         const team = redCount <= blueCount ? 'red' : 'blue';
-
         if (team === 'red') redCount++;
         else blueCount++;
 
@@ -1257,22 +1281,18 @@ function App() {
           .update({ team })
           .eq('id', selected.id)
           .eq('room_id', room.id);
-
         if (error) throw error;
 
-        setPlayers(previous =>
-          previous.map(player =>
-            player.id === selected.id ? { ...player, team } : player
-          )
-        );
-
+        setPlayers(previous => previous.map(player =>
+          player.id === selected.id ? { ...player, team } : player
+        ));
         remaining = remaining.filter(player => player.id !== selected.id);
         setOrbitPlayers(remaining);
         setNotice(`${selected.name} has joined Team ${team === 'red' ? 'Red' : 'Blue'}!`);
       }
 
       await loadRoomPlayers(room.id);
-      setNotice('Everyone has been assigned. Teams are ready!');
+      setNotice(shuffle ? 'Teams have been shuffled!' : 'Everyone has been assigned. Teams are ready!');
     } catch (error) {
       console.error('Team assignment failed:', error);
       await loadRoomPlayers(room.id).catch(() => {});
@@ -1296,7 +1316,16 @@ function App() {
           table: 'room_players',
           filter: `room_id=eq.${room.id}`
         },
-        () => {
+        payload => {
+          if (
+            payload.eventType === 'INSERT' &&
+            payload.new?.id &&
+            payload.new.user_id !== currentUserId &&
+            !announcedPlayersRef.current.has(payload.new.id)
+          ) {
+            announcedPlayersRef.current.add(payload.new.id);
+            sounds.announceJoin(payload.new.display_name || 'A player');
+          }
           loadRoomPlayers(room.id).catch(error =>
             console.error('Could not refresh players:', error)
           );
@@ -1335,7 +1364,7 @@ function App() {
       supabase.removeChannel(playerChannel);
       supabase.removeChannel(roomChannel);
     };
-  }, [room?.id]);
+  }, [room?.id, currentUserId]);
 
   async function startGame(id) {
     if (!isHost) return;
@@ -1459,6 +1488,15 @@ function App() {
         <div className="top-right">
           <span className="live-dot" />
           <span>GAME NIGHT MODE</span>
+          <button className="icon-btn sound-control" onClick={enableAudio} title="Enable browser audio" aria-label="Enable sound">
+            {audioReady ? 'SOUND ON' : 'ENABLE SOUND'}
+          </button>
+          <button className="icon-btn sound-control" onClick={() => setMusicOn(value => !value)} title="Toggle background music">
+            {musicOn ? 'MUSIC ON' : 'MUSIC OFF'}
+          </button>
+          <button className="icon-btn sound-control" onClick={() => setEffectsOn(value => !value)} title="Toggle sound effects">
+            {effectsOn ? 'SFX ON' : 'SFX OFF'}
+          </button>
           <button className="icon-btn" title="Settings"><Settings size={18} /></button>
         </div>
       </header>
@@ -1686,15 +1724,15 @@ function App() {
                 <div className="team-actions">
                   <button
                     className="primary"
-                    onClick={distributeTeams}
-                    disabled={busy || isAssigning || players.filter(p => !hostPlayer(p)).length < 2}
+                    onClick={() => distributeTeams(false)}
+                    disabled={busy || isAssigning || players.filter(p => !hostPlayer(p)).length < 1}
                   >
                     <Users size={16} /> {isAssigning ? 'Assigning players...' : 'Assign to Team'}
                   </button>
 
                   <button
                     className="secondary"
-                    onClick={distributeTeams}
+                    onClick={() => distributeTeams(true)}
                     disabled={busy || isAssigning || players.filter(p => !hostPlayer(p)).length < 2}
                   >
                     <Shuffle size={16} /> Shuffle Teams
