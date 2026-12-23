@@ -1,0 +1,801 @@
+
+/* COMPACT LOBBY LAYOUT */
+
+.compact-dashboard {
+  padding-top: 18px;
+  padding-bottom: 40px;
+}
+
+.compact-lobby-heading {
+  margin: 8px 0 16px;
+}
+
+.compact-lobby-heading h1 {
+  font-size: clamp(32px, 4vw, 46px);
+  line-height: 1;
+  letter-spacing: -0.06em;
+  margin: 8px 0;
+}
+
+.compact-lobby-heading h1 span {
+  background: #ffd21f;
+  padding: 0 7px;
+}
+
+.compact-lobby-heading p {
+  color: #777;
+  font-size: 12px;
+  margin: 6px 0 0;
+  min-height: 18px;
+}
+
+/* PLAYERS AND QR CODE */
+
+.lobby-top-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.lobby-top-grid .player-panel {
+  min-width: 0;
+  padding: 18px;
+}
+
+.invite-compact {
+  width: 220px;
+  flex: none;
+  padding: 12px;
+  gap: 6px;
+  justify-content: flex-start;
+}
+
+.invite-pin-label {
+  font: 10px 'DM Mono';
+  letter-spacing: .12em;
+  color: #777;
+}
+
+.invite-pin-number {
+  font: 800 25px 'DM Mono';
+  letter-spacing: .1em;
+}
+
+.invite-compact .qr-frame {
+  width: 184px;
+  height: 184px;
+  padding: 4px;
+  margin: 2px 0;
+}
+
+.invite-compact .qr-frame svg {
+  width: 176px;
+  height: 176px;
+}
+
+.invite-compact > b {
+  font: 700 12px 'DM Mono';
+  letter-spacing: .05em;
+}
+
+.invite-compact > small {
+  font: 10px 'DM Mono';
+  color: #777;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.invite-compact .secondary {
+  width: 100%;
+  padding: 9px;
+  font-size: 11px;
+  margin-top: 5px;
+}
+
+.invite-compact .qr-warning {
+  color: #a34b27;
+  font: 9px 'Space Grotesk';
+  line-height: 1.4;
+}
+
+/* PLAYER LIST */
+
+.player-panel .panel-head {
+  margin-bottom: 12px;
+}
+
+.player-panel .player-list {
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 3px;
+}
+
+.player-panel .player-row {
+  min-height: 49px;
+}
+
+.host-neutral-row {
+  margin-bottom: 12px;
+  border: 1px dashed #bbb;
+  background: #f5f4ef;
+}
+
+.player-identity {
+  flex: 1;
+}
+
+/* TEAM DRAW */
+
+.team-draw {
+  margin: 10px 0 16px;
+  padding: 12px;
+  background: #fffaf0;
+  border: 1.5px solid #e9dfc5;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.draw-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.draw-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 9px 'DM Mono';
+  color: #777;
+}
+
+.draw-status .live-dot {
+  animation: draw-pulse 1s infinite;
+}
+
+.orbit-stage {
+  height: 220px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin: 5px 0;
+  overflow: hidden;
+}
+
+.orbit-centre {
+  position: absolute;
+  z-index: 2;
+  width: 78px;
+  height: 78px;
+  border: 2px solid #171717;
+  border-radius: 50%;
+  background: #ffd21f;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 3px 3px 0 #171717;
+}
+
+.orbit-centre span {
+  font-size: 21px;
+  font-weight: 900;
+}
+
+.orbit-centre small {
+  font: 8px 'DM Mono';
+  text-align: center;
+  line-height: 1.1;
+}
+
+.orbit-ring {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  animation: orbit-spin 9s linear infinite;
+}
+
+.orbit-name {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform:
+    rotate(var(--orbit-angle))
+    translateY(-91px)
+    rotate(calc(var(--orbit-angle) * -1));
+  transform-origin: 0 0;
+  margin-left: -35px;
+  margin-top: -15px;
+  animation: draw-pulse 1.5s ease-in-out infinite;
+}
+
+.orbit-name span {
+  display: block;
+  max-width: 105px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 7px 10px;
+  border: 1.5px solid #171717;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 2px 2px 0 #171717;
+  font: 600 10px 'Space Grotesk';
+}
+
+.draw-caption {
+  text-align: center;
+  color: #777;
+  font: 10px 'DM Mono';
+  margin: 0;
+}
+
+/* TEAM COLUMNS */
+
+.team-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.team-column {
+  min-width: 0;
+  padding: 10px;
+  border: 1.5px solid #ddd;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.red-column {
+  border-color: #e9aaa5;
+  background: #fff8f7;
+}
+
+.blue-column {
+  border-color: #a9c5e8;
+  background: #f7faff;
+}
+
+.team-column-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 9px;
+  font: 700 11px 'DM Mono';
+}
+
+.red-column .team-column-head {
+  color: #b33932;
+}
+
+.blue-column .team-column-head {
+  color: #245aa6;
+}
+
+.team-column-head em {
+  font-style: normal;
+  color: #171717;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 20px;
+  padding: 3px 7px;
+  font-size: 10px;
+}
+
+.team-column .player-row {
+  padding: 6px;
+  margin-bottom: 6px;
+  background: #fff;
+  border: 1px solid #eee;
+}
+
+.team-column .avatar {
+  width: 30px;
+  height: 30px;
+  flex-basis: 30px;
+  font-size: 12px;
+}
+
+.team-column .player-identity b {
+  font-size: 11px;
+}
+
+.empty-team {
+  color: #999;
+  text-align: center;
+  font-size: 10px;
+  padding: 8px 2px;
+  margin: 0;
+}
+
+/* HOST CONTROLS */
+
+.team-actions {
+  margin-top: 14px;
+}
+
+.team-actions button {
+  padding: 11px 13px;
+  font-size: 12px;
+}
+
+.lobby-controls {
+  margin-top: 14px;
+}
+
+.game-selection-panel {
+  padding: 17px 20px;
+}
+
+.game-control-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(130px, .8fr) minmax(180px, .9fr);
+  gap: 18px;
+  align-items: center;
+}
+
+.game-control-choice {
+  min-width: 0;
+}
+
+.game-select-label {
+  display: block;
+  margin-bottom: 7px;
+  font: 10px 'DM Mono';
+  letter-spacing: .08em;
+}
+
+.game-select {
+  width: 100%;
+  padding: 11px;
+  border: 1.5px solid #171717;
+  border-radius: 7px;
+  background: #fff;
+  color: #171717;
+  font: 600 13px 'Space Grotesk';
+}
+
+.selected-game-description {
+  margin: 6px 0 0;
+  line-height: 1.4;
+}
+
+.round-control {
+  min-width: 0;
+}
+
+.round-control .setting-label {
+  margin: 0 0 9px;
+}
+
+.round-control input[type=range] {
+  margin-bottom: 0;
+}
+
+.game-control-actions {
+  display: grid;
+  gap: 7px;
+}
+
+.game-control-actions .full {
+  margin-top: 0;
+  padding: 11px;
+  font-size: 12px;
+}
+
+.game-control-actions .question-bank-link {
+  margin-top: 0;
+}
+
+.player-waiting-panel {
+  min-height: 150px;
+  padding: 20px;
+}
+
+.player-waiting-panel p {
+  margin-bottom: 0;
+}
+
+/* ANIMATIONS */
+
+@keyframes orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes draw-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: .7;
+  }
+}
+
+/* MOBILE */
+
+@media (max-width: 760px) {
+  .compact-dashboard {
+    padding-top: 12px;
+  }
+
+  .compact-lobby-heading {
+    margin: 5px 0 12px;
+  }
+
+  .compact-lobby-heading h1 {
+    font-size: 38px;
+  }
+
+  .lobby-top-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .invite-compact {
+    grid-row: 1;
+    width: 100%;
+    max-width: none;
+  }
+
+  .lobby-top-grid .player-panel {
+    grid-row: 2;
+    padding: 14px;
+  }
+
+  .invite-compact .qr-frame {
+    width: 184px;
+    height: 184px;
+  }
+
+  .team-columns {
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+
+  .team-column {
+    padding: 7px;
+  }
+
+  .team-column .player-row {
+    gap: 5px;
+  }
+
+  .team-column .player-identity b {
+    font-size: 10px;
+  }
+
+  .orbit-stage {
+    height: 205px;
+  }
+
+  .orbit-name {
+    transform:
+      rotate(var(--orbit-angle))
+      translateY(-82px)
+      rotate(calc(var(--orbit-angle) * -1));
+  }
+
+  .game-control-row {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+
+  .game-selection-panel {
+    padding: 14px;
+  }
+
+  .game-control-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .game-control-actions .full {
+    min-height: 44px;
+    font-size: 11px;
+    padding: 9px 6px;
+  }
+
+  .team-actions {
+    flex-direction: column;
+  }
+
+  .team-actions button {
+    width: 100%;
+  }
+
+  .player-panel .player-list {
+    max-height: none;
+  }
+}
+
+@media (max-width: 400px) {
+  .team-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .game-control-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .draw-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+/* Improved lobby proportions */
+.lobby-top-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 270px);
+  gap: 22px;
+  align-items: stretch;
+}
+
+.lobby-top-grid .player-panel {
+  min-height: 370px;
+  padding: 24px;
+}
+
+.invite-compact {
+  width: auto;
+  min-width: 0;
+  padding: 20px 16px;
+  gap: 10px;
+}
+
+.player-row {
+  min-height: 54px;
+  transition: background .2s ease, transform .2s ease;
+}
+
+.player-row:hover {
+  background: #fff;
+  transform: translateX(2px);
+}
+
+@media (max-width: 760px) {
+  .lobby-top-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lobby-top-grid .player-panel {
+    min-height: 0;
+    padding: 17px;
+  }
+
+  .invite-compact {
+    width: 100%;
+  }
+}
+/* =========================================
+   DEG — POLISHED LOBBY ANIMATIONS
+========================================= */
+
+/* Lobby sections gently appear */
+.compact-lobby-heading,
+.lobby-top-grid,
+.game-selection-panel {
+  animation: lobby-enter 0.55s ease both;
+}
+
+.lobby-top-grid {
+  animation-delay: 0.08s;
+}
+
+.game-selection-panel {
+  animation-delay: 0.16s;
+}
+
+@keyframes lobby-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Players smoothly enter the player list */
+.player-row {
+  animation: player-enter 0.35s ease both;
+}
+
+@keyframes player-enter {
+  from {
+    opacity: 0;
+    transform: translateY(9px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Newly assigned players land inside their team */
+.team-column .player-row {
+  animation: player-land 0.45s cubic-bezier(.2, .8, .2, 1) both;
+}
+
+@keyframes player-land {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.88);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(3px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Team panels appear when assignment begins */
+.team-column {
+  animation: team-reveal 0.5s ease both;
+}
+
+@keyframes team-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Buttons feel more responsive */
+button {
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+/* Respect users who prefer reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* =========================================
+   DEG — BUTTON HOVER & PAGE SCROLL MOTION
+========================================= */
+
+/* Smooth scrolling throughout the app */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Buttons lift and gain depth when hovered */
+button:not(:disabled) {
+  position: relative;
+  transition:
+    transform 0.22s cubic-bezier(.2, .8, .2, 1),
+    box-shadow 0.22s ease,
+    background-color 0.22s ease,
+    border-color 0.22s ease;
+}
+
+button:not(:disabled):hover {
+  transform: translateY(-3px);
+  box-shadow: 0 7px 0 rgba(23, 23, 23, 0.13);
+}
+
+button:not(:disabled):active {
+  transform: translateY(1px) scale(0.98);
+  box-shadow: 0 2px 0 rgba(23, 23, 23, 0.12);
+}
+
+/* Give clickable cards a gentle lift */
+.card,
+.feature-card,
+.game-card,
+.stat-card,
+.player-panel,
+.invite-compact,
+.team-column {
+  transition:
+    transform 0.25s ease,
+    box-shadow 0.25s ease,
+    border-color 0.25s ease;
+}
+
+.card:hover,
+.feature-card:hover,
+.game-card:hover,
+.stat-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 28px rgba(23, 23, 23, 0.09);
+}
+
+/* Subtle movement for the main page */
+.hero,
+.hero-content,
+.hero-card {
+  animation: main-hero-enter 0.75s cubic-bezier(.2, .8, .2, 1) both;
+}
+
+@keyframes main-hero-enter {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Reveal content as it enters the screen while scrolling */
+@supports (animation-timeline: view()) {
+  main > section,
+  main .card,
+  main .feature-card,
+  main .game-card,
+  main .stat-card {
+    animation: scroll-reveal linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 35%;
+  }
+
+  @keyframes scroll-reveal {
+    from {
+      opacity: 0.35;
+      transform: translateY(24px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+/* Keep motion comfortable on smaller screens */
+@media (max-width: 760px) {
+  button:not(:disabled):hover {
+    transform: none;
+    box-shadow: none;
+  }
+
+  .card:hover,
+  .feature-card:hover,
+  .game-card:hover,
+  .stat-card:hover {
+    transform: none;
+  }
+}
+
+/* Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
