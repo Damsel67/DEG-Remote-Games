@@ -11,18 +11,7 @@ import './lobby-updates.css';
 import { supabase } from './supabase.js';
 import { sounds } from './sounds.js';
 
-const initialQuestions = [
-  { id: 1, category: 'Mathematics', difficulty: 'Easy', q: 'What is 8 × 7?', options: ['54', '56', '64', '48'], answer: 1 },
-  { id: 2, category: 'Science', difficulty: 'Easy', q: 'Which planet is known as the Red Planet?', options: ['Venus', 'Jupiter', 'Mars', 'Mercury'], answer: 2 },
-  { id: 3, category: 'English', difficulty: 'Medium', q: 'Which word is an adjective?', options: ['Quickly', 'Beautiful', 'Run', 'Happiness'], answer: 1 },
-  { id: 4, category: 'General Knowledge', difficulty: 'Easy', q: 'How many days are in a leap year?', options: ['364', '365', '366', '367'], answer: 2 },
-  { id: 5, category: 'Geography', difficulty: 'Medium', q: 'What is the capital of Ghana?', options: ['Lagos', 'Accra', 'Kumasi', 'Abuja'], answer: 1 },
-  { id: 6, category: 'Mathematics', difficulty: 'Easy', q: 'What is 12 × 5?', options: ['50', '55', '60', '65'], answer: 2 },
-  { id: 7, category: 'Science', difficulty: 'Easy', q: 'What gas do plants absorb?', options: ['Oxygen', 'Carbon dioxide', 'Nitrogen', 'Hydrogen'], answer: 1 },
-  { id: 8, category: 'General Knowledge', difficulty: 'Easy', q: 'How many continents are there?', options: ['Five', 'Six', 'Seven', 'Eight'], answer: 2 },
-  { id: 9, category: 'English', difficulty: 'Medium', q: 'What is the plural of child?', options: ['Childs', 'Children', 'Childes', 'Childrens'], answer: 1 },
-  { id: 10, category: 'Geography', difficulty: 'Easy', q: 'Which is the largest ocean?', options: ['Atlantic', 'Indian', 'Arctic', 'Pacific'], answer: 3 }
-];
+const initialQuestions = [];
 
 const games = [
   { id: 'tug', name: 'Tug of War', desc: 'Answer correctly to pull the rope towards your team.', tag: 'TEAM BATTLE', emoji: '🪢' },
@@ -737,301 +726,6 @@ function GameStyles() {
 }
 
 /* =========================================
-   LOCAL TUG OF WAR PREVIEW
-========================================= */
-
-function TugOfWarPreview({ questions, onExit }) {
-  const previewQuestions = questions.slice(0, 5);
-  const [round, setRound] = useState(1);
-  const [rope, setRope] = useState(50);
-  const [scores, setScores] = useState({ red: 0, blue: 0 });
-  const [selected, setSelected] = useState(null);
-  const [message, setMessage] = useState('Choose an answer before time runs out!');
-  const [finished, setFinished] = useState(false);
-  const [winner, setWinner] = useState(null);
-  const [timeLeft, setTimeLeft] = useState(ROUND_TIME);
-  const [deadline, setDeadline] = useState(Date.now() + ROUND_TIME * 1000);
-  const [phase, setPhase] = useState('question');
-  const [lastResult, setLastResult] = useState(null);
-
-  const question = previewQuestions[round - 1];
-
-  useEffect(() => {
-    if (finished || phase !== 'question') return;
-
-    const tick = () => {
-      setTimeLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
-    };
-
-    tick();
-    const timer = window.setInterval(tick, 150);
-    return () => window.clearInterval(timer);
-  }, [deadline, finished, phase]);
-
-  useEffect(() => {
-    if (finished || phase !== 'question' || timeLeft !== 0) return;
-
-    const team = round % 2 === 1 ? 'red' : 'blue';
-    const correct = selected !== null && selected === question?.answer;
-
-    const redCorrect = correct && team === 'red' ? 1 : 0;
-    const blueCorrect = correct && team === 'blue' ? 1 : 0;
-
-    if (correct) {
-      setScores(previous => ({
-        ...previous,
-        [team]: previous[team] + 1
-      }));
-
-      setRope(previous =>
-        Math.max(0, Math.min(100, previous + (team === 'red' ? -8 : 8)))
-      );
-    }
-
-    setLastResult({
-      redCorrect,
-      blueCorrect,
-      correctAnswer: question?.options?.[question.answer],
-      wasCorrect: correct,
-      team
-    });
-
-    setMessage('Time is up! Here are the results.');
-    playGameSound('timeout');
-    window.setTimeout(() => playGameSound('reveal'), 250);
-    setPhase('reveal');
-  }, [timeLeft, phase, finished]);
-
-  useEffect(() => {
-    if (phase !== 'reveal' || finished) return;
-
-    const timer = window.setTimeout(() => {
-      const nextScores = {
-        red: scores.red + (lastResult?.redCorrect || 0),
-        blue: scores.blue + (lastResult?.blueCorrect || 0)
-      };
-
-      const roundWinner =
-        nextScores.red >= WINNING_SCORE || rope <= 0
-          ? 'red'
-          : nextScores.blue >= WINNING_SCORE || rope >= 100
-            ? 'blue'
-            : null;
-
-      if (roundWinner) {
-        setScores(nextScores);
-        setWinner(roundWinner);
-        setFinished(true);
-        playGameSound('win');
-        return;
-      }
-
-      if (round >= previewQuestions.length) {
-        setScores(nextScores);
-        setWinner(
-          nextScores.red > nextScores.blue
-            ? 'red'
-            : nextScores.blue > nextScores.red
-              ? 'blue'
-              : 'draw'
-        );
-        setFinished(true);
-        playGameSound('win');
-        return;
-      }
-
-      setScores(nextScores);
-      setRound(value => value + 1);
-      setSelected(null);
-      setLastResult(null);
-      setPhase('question');
-      setTimeLeft(ROUND_TIME);
-      setDeadline(Date.now() + ROUND_TIME * 1000);
-      setMessage('New question! Everyone has 10 seconds.');
-    }, REVEAL_TIME);
-
-    return () => window.clearTimeout(timer);
-  }, [phase, finished, scores, rope, lastResult, round, previewQuestions.length]);
-
-  function answerQuestion(index) {
-    if (selected !== null || finished || phase !== 'question' || !question || timeLeft <= 0) return;
-
-    setSelected(index);
-    setMessage('Answer submitted! The timer continues.');
-  }
-
-  function resetPreview() {
-    setRound(1);
-    setRope(50);
-    setScores({ red: 0, blue: 0 });
-    setSelected(null);
-    setMessage('Choose an answer before time runs out!');
-    setFinished(false);
-    setWinner(null);
-    setTimeLeft(ROUND_TIME);
-    setDeadline(Date.now() + ROUND_TIME * 1000);
-    setPhase('question');
-    setLastResult(null);
-  }
-
-  return (
-    <main className="wrap" style={{ paddingTop: 25, paddingBottom: 60 }}>
-      <GameStyles />
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <button className="back" onClick={onExit}><ArrowLeft size={16} /> Back</button>
-        <span className="room-pill">GAME PREVIEW · NOT MULTIPLAYER</span>
-      </div>
-
-      <div style={{ textAlign: 'center', margin: '30px 0' }}>
-        <div className="eyebrow">PREVIEW MODE</div>
-        <h1 style={{ fontSize: 'clamp(30px, 5vw, 48px)' }}>🪢 TUG OF WAR</h1>
-        <p>Try out the game before starting a real multiplayer session.</p>
-      </div>
-
-      <section className="panel" style={{ padding: 22, marginBottom: 22 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <div style={{ color: '#d83b43', textAlign: 'center' }}>
-            <b>TEAM RED</b>
-            <div style={{ fontSize: 40, fontWeight: 900 }}>{scores.red}</div>
-            <small>AMINA · DAVID</small>
-          </div>
-
-          <div style={{ textAlign: 'center' }}>
-            <Clock size={22} />
-            <div className={timeLeft <= 3 && phase === 'question' ? 'countdown-urgent' : ''} style={{ fontSize: 25, fontWeight: 900 }}>
-              {round}/{previewQuestions.length}
-            </div>
-            <small>ROUND</small>
-          </div>
-
-          <div style={{ color: '#2764ce', textAlign: 'center' }}>
-            <b>TEAM BLUE</b>
-            <div style={{ fontSize: 40, fontWeight: 900 }}>{scores.blue}</div>
-            <small>JAMES · GRACE</small>
-          </div>
-        </div>
-
-        <div style={{ textAlign: 'center', marginTop: 20 }}>
-          <div style={{ fontSize: 12, fontWeight: 900 }}>TIME REMAINING</div>
-          <div className={timeLeft <= 3 && phase === 'question' ? 'countdown-urgent' : ''} style={{ fontSize: 38, fontWeight: 900, color: timeLeft <= 3 ? '#d83b43' : 'inherit' }}>
-            {phase === 'reveal' ? 'RESULTS' : `${timeLeft}s`}
-          </div>
-        </div>
-
-        <TugArena
-          rope={rope}
-          redScore={scores.red}
-          blueScore={scores.blue}
-          timeLeft={timeLeft}
-          phase={phase}
-          redPlayers={[
-            { id: 'preview-red-1', name: 'AMINA' },
-            { id: 'preview-red-2', name: 'DAVID' }
-          ]}
-          bluePlayers={[
-            { id: 'preview-blue-1', name: 'JAMES' },
-            { id: 'preview-blue-2', name: 'GRACE' }
-          ]}
-        
-          winner={winner === 'draw' ? null : winner}
-          onHeave={() => playGameSound('heave')}
-        />
-
-        <p style={{ textAlign: 'center', fontWeight: 900, marginTop: 12 }}>
-          {rope < 50 ? '🔴 RED IS PULLING AHEAD!' : rope > 50 ? '🔵 BLUE IS PULLING AHEAD!' : '⚡ THE ROPE IS BALANCED!'}
-        </p>
-      </section>
-
-      {finished ? (
-        <section className="panel" style={{ padding: 30, textAlign: 'center' }}>
-          <div style={{ fontSize: 65 }}>🏆</div>
-          <div className="eyebrow">PREVIEW COMPLETE</div>
-          <h2 style={{ fontSize: 32 }}>
-            {winner === 'red' ? 'TEAM RED WINS!' : winner === 'blue' ? 'TEAM BLUE WINS!' : "IT'S A DRAW!"}
-          </h2>
-          <p>Final score: Team Red {scores.red} – {scores.blue} Team Blue</p>
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap', marginTop: 20 }}>
-            <button className="primary" onClick={resetPreview}><Play size={16} /> Play preview again</button>
-            <button className="secondary" onClick={onExit}><ArrowLeft size={16} /> Back</button>
-          </div>
-        </section>
-      ) : phase === 'reveal' ? (
-        <section className="panel result-reveal" style={{ padding: 25, textAlign: 'center' }}>
-          <div className="eyebrow">TIME'S UP · ROUND RESULTS</div>
-          <h2 style={{ fontSize: 27 }}>HERE'S HOW THE TEAMS DID!</h2>
-
-          <div style={{ display: 'flex', gap: 12, margin: '20px 0', flexWrap: 'wrap' }}>
-            <div className="result-team-card red">
-              TEAM RED
-              <strong>+{lastResult?.redCorrect || 0}</strong>
-              <small>Correct answers</small>
-            </div>
-            <div className="result-team-card blue">
-              TEAM BLUE
-              <strong>+{lastResult?.blueCorrect || 0}</strong>
-              <small>Correct answers</small>
-            </div>
-          </div>
-
-          <p><b>Correct answer:</b> {lastResult?.correctAnswer}</p>
-          <p>Next question starting automatically...</p>
-        </section>
-      ) : (
-        <section className="panel" style={{ padding: 25 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 12, fontWeight: 900 }}>
-            <span>QUESTION {round}</span>
-            <span>{question?.category?.toUpperCase()}</span>
-          </div>
-
-          <h2 style={{ fontSize: 'clamp(22px, 4vw, 32px)', margin: '24px 0' }}>{question?.q}</h2>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-            {question?.options.map((option, index) => {
-              const isSelected = selected === index;
-
-              return (
-                <button
-                  key={index}
-                  disabled={selected !== null || timeLeft <= 0}
-                  onClick={() => answerQuestion(index)}
-                  style={{
-                    minHeight: 65,
-                    padding: 14,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
-                    border: '2px solid #171717',
-                    borderRadius: 12,
-                    background: isSelected ? '#d8f5df' : '#f8f7f2',
-                    color: '#171717',
-                    fontWeight: 800,
-                    textAlign: 'left',
-                    cursor: selected !== null || timeLeft <= 0 ? 'default' : 'pointer'
-                  }}
-                >
-                  <span style={{ display: 'grid', placeItems: 'center', width: 30, height: 30, flexShrink: 0, border: '2px solid #171717', borderRadius: 8 }}>
-                    {String.fromCharCode(65 + index)}
-                  </span>
-                  {option}
-                  {isSelected && <Check size={18} />}
-                </button>
-              );
-            })}
-          </div>
-
-          <p style={{ textAlign: 'center', marginTop: 20, fontWeight: 800 }}>{message}</p>
-        </section>
-      )}
-
-      <p style={{ textAlign: 'center', fontSize: 12, opacity: 0.7, marginTop: 20 }}>
-        This is a local preview. No players or room data will be changed.
-      </p>
-    </main>
-  );
-}
-
-/* =========================================
    REAL MULTIPLAYER TUG OF WAR
 ========================================= */
 
@@ -1718,6 +1412,15 @@ function App() {
   );
   const [joinName, setJoinName] = useState('');
 
+  // Separate background music for the lobby and active game. Existing sound effects are untouched.
+  useEffect(() => {
+    if (view === 'lobby') sounds.startMusic('lobby');
+    else if (view === 'game') sounds.startMusic('game');
+    else sounds.stopMusic();
+
+    return () => sounds.stopMusic();
+  }, [view]);
+
   const isHost = Boolean(room?.hostId && currentUserId && room.hostId === currentUserId);
   const code = room?.code || '------';
 
@@ -1767,7 +1470,9 @@ function App() {
     })));
   }
 
-  async function createRoom() {
+  async function createRoom(gameId = null) {
+    if (gameId) setSelectedGame(gameId);
+    (sounds.unlockAudio || sounds.unlock)?.();
     setBusy(true);
 
     try {
@@ -1817,6 +1522,7 @@ function App() {
       return;
     }
 
+    (sounds.unlockAudio || sounds.unlock)?.();
     setBusy(true);
 
     try {
@@ -1978,6 +1684,8 @@ function App() {
             ['playing', 'finished'].includes(payload.new.status)
           ) {
             setActiveGame('tug');
+            // Start game music immediately for players entering through realtime updates.
+            sounds.startMusic('game');
             setView('game');
           }
 
@@ -1998,6 +1706,11 @@ function App() {
   async function startGame(id) {
     if (!isHost) return;
 
+    // Resume the browser audio context directly inside the Start Game click,
+    // before the Supabase request yields control. Browsers can block audio
+    // started only after an awaited network request.
+    (sounds.unlockAudio || sounds.unlock)?.();
+
     const participants = players.filter(player => !hostPlayer(player));
     const everyoneAssigned =
       participants.length >= 2 && participants.every(player => player.team);
@@ -2013,12 +1726,12 @@ function App() {
     }
 
     if (!questions.length) {
-      setNotice('Add at least one question before starting.');
+      setNotice('Add at least one question before starting Tug of War.');
       setView('question-bank');
       return;
     }
 
-    const selectedQuestions = questions.slice(0, rounds);
+    const selectedQuestions = questions.slice(0, Math.min(rounds, questions.length));
 
     const initialState = {
       status: 'playing',
@@ -2050,6 +1763,8 @@ function App() {
       if (error) throw error;
 
       setActiveGame('tug');
+      // Start game music directly from the host's Start Game click.
+      sounds.startMusic('game');
       setView('game');
     } catch (error) {
       console.error('Could not start game:', error);
@@ -2096,15 +1811,6 @@ function App() {
     players.filter(player => !hostPlayer(player)).every(player => player.team);
 
   const selectedGameInfo = games.find(game => game.id === selectedGame);
-
-  function openGameCard(game) {
-    if (game.id === 'tug') {
-      setView('preview');
-      return;
-    }
-
-    setNotice(`${game.name} is coming soon. Tug of War is ready to preview.`);
-  }
 
   return (
     <div className="app">
@@ -2171,14 +1877,15 @@ function App() {
                   key={game.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => openGameCard(game)}
+                  aria-label={`Create a room for ${game.name}`}
+                  onClick={() => createRoom(game.id)}
                   onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
-                      openGameCard(game);
+                      createRoom(game.id);
                     }
                   }}
-                  title={game.id === 'tug' ? 'Open Tug of War preview' : 'Coming soon'}
+                  style={{ cursor: busy ? 'wait' : 'pointer' }}
                 >
                   <div className="game-emoji">{game.emoji}</div>
                   <span className="game-tag">{game.tag}</span>
@@ -2187,7 +1894,7 @@ function App() {
                   <span className="card-arrow">↗</span>
                   {game.id === 'tug' && (
                     <small style={{ display: 'inline-block', marginTop: 12, fontWeight: 900 }}>
-                      CLICK TO PREVIEW
+                      AVAILABLE IN GAME ROOM
                     </small>
                   )}
                 </article>
@@ -2409,15 +2116,12 @@ function App() {
 
                   <div className="round-control">
                     <label className="setting-label">QUESTIONS PER GAME <b>{rounds}</b></label>
-                    <input type="range" min="3" max="10" value={rounds} onChange={event => setRounds(Number(event.target.value))} />
+                    <input type="range" min="1" max="10" value={rounds} onChange={event => setRounds(Number(event.target.value))} />
                   </div>
 
                   <div className="game-control-actions">
                     <button className="primary full" onClick={() => startGame(selectedGame)} disabled={busy || isAssigning || !allParticipantsAssigned}>
                       <Play size={17} fill="currentColor" /> Start game
-                    </button>
-                    <button className="secondary full" onClick={() => setView('preview')}>
-                      <Play size={16} /> Preview Tug of War
                     </button>
                     <button className="secondary full question-bank-link" onClick={() => setView('question-bank')}>
                       <BookOpen size={16} /> Question Bank ({questions.length})
@@ -2490,7 +2194,13 @@ function App() {
             )}
 
             <div className="question-list">
-              {questions.map((question, index) => (
+              {questions.length === 0 ? (
+                <div className="empty-questions" style={{ padding: 24, textAlign: 'center' }}>
+                  <BookOpen size={28} />
+                  <h3>No questions added yet</h3>
+                  <p className="muted">Add your own questions to start a game of Tug of War.</p>
+                </div>
+              ) : questions.map((question, index) => (
                 <article className="bank-question" key={question.id}>
                   <div className="bank-question-title">
                     <span className="q-number">{String(index + 1).padStart(2, '0')}</span>
@@ -2523,13 +2233,6 @@ function App() {
             <button className="primary" onClick={() => setView('lobby')}>Back to lobby</button>
           </section>
         </main>
-      )}
-
-      {view === 'preview' && (
-        <TugOfWarPreview
-          questions={questions}
-          onExit={() => setView(room ? 'lobby' : 'home')}
-        />
       )}
 
       {view === 'game' && activeGame === 'tug' && (

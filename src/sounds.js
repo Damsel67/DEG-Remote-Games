@@ -1,14 +1,19 @@
 
-/* DEG — Automatic lobby and game music + sound effects */
+/* DEG — Lobby music, gameplay music and sound effects */
 
 let audioContext = null;
-let effectsEnabled = true;
+let musicGain = null;
+let effectsGain = null;
+
 let musicEnabled = true;
+let effectsEnabled = true;
+
+let musicVolume = 0.75;
+let effectsVolume = 0.90;
+
 let musicTimer = null;
 let musicMode = null;
 let musicStep = 0;
-let musicGain = null;
-let effectsGain = null;
 let musicRequest = 0;
 
 const lobbyNotes = [
@@ -25,6 +30,35 @@ const gameNotes = [
   784, 659, 554, 659
 ];
 
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('deg-audio-settings') || '{}');
+
+    musicEnabled = saved.musicEnabled ?? true;
+    effectsEnabled = saved.effectsEnabled ?? true;
+    musicVolume = saved.musicVolume ?? 0.75;
+    effectsVolume = saved.effectsVolume ?? 0.90;
+  } catch {
+    musicEnabled = true;
+    effectsEnabled = true;
+    musicVolume = 0.75;
+    effectsVolume = 0.90;
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem('deg-audio-settings', JSON.stringify({
+      musicEnabled,
+      effectsEnabled,
+      musicVolume,
+      effectsVolume
+    }));
+  } catch {}
+}
+
+loadSettings();
+
 async function getAudio() {
   if (typeof window === 'undefined') return null;
 
@@ -36,13 +70,14 @@ async function getAudio() {
   if (!audioContext) {
     audioContext = new AudioContextClass();
 
-    effectsGain = audioContext.createGain();
-    effectsGain.gain.value = effectsEnabled ? 0.85 : 0;
-    effectsGain.connect(audioContext.destination);
-
     musicGain = audioContext.createGain();
+    effectsGain = audioContext.createGain();
+
     musicGain.gain.value = 0;
+    effectsGain.gain.value = effectsEnabled ? effectsVolume : 0;
+
     musicGain.connect(audioContext.destination);
+    effectsGain.connect(audioContext.destination);
   }
 
   if (audioContext.state !== 'running') {
@@ -65,34 +100,32 @@ function playTone(
 ) {
   if (!effectsEnabled) return;
 
-  getAudio()
-    .then(ctx => {
-      if (!ctx || !effectsGain) return;
+  getAudio().then(ctx => {
+    if (!ctx || !effectsGain) return;
 
-      const oscillator = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const start = ctx.currentTime + delay;
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const start = ctx.currentTime + delay;
 
-      oscillator.type = type;
-      oscillator.frequency.setValueAtTime(frequency, start);
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, start);
 
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(
-        Math.min(volume, 0.28),
-        start + 0.018
-      );
-      gain.gain.exponentialRampToValueAtTime(
-        0.001,
-        start + duration
-      );
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(
+      Math.min(volume, 0.28),
+      start + 0.018
+    );
+    gain.gain.exponentialRampToValueAtTime(
+      0.001,
+      start + duration
+    );
 
-      oscillator.connect(gain);
-      gain.connect(effectsGain);
+    oscillator.connect(gain);
+    gain.connect(effectsGain);
 
-      oscillator.start(start);
-      oscillator.stop(start + duration + 0.04);
-    })
-    .catch(() => {});
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.04);
+  }).catch(() => {});
 }
 
 function musicNote(frequency, duration, at, volume) {
@@ -105,7 +138,10 @@ function musicNote(frequency, duration, at, volume) {
   oscillator.frequency.setValueAtTime(frequency, at);
 
   gain.gain.setValueAtTime(0.001, at);
-  gain.gain.linearRampToValueAtTime(volume, at + 0.04);
+  gain.gain.linearRampToValueAtTime(
+    volume * musicVolume,
+    at + 0.04
+  );
   gain.gain.exponentialRampToValueAtTime(
     0.001,
     at + duration
@@ -130,20 +166,20 @@ function playMusicStep(mode, notes) {
   const note = notes[musicStep % notes.length];
 
   if (mode === 'game') {
-    musicNote(note, 0.25, now, 0.085);
+    musicNote(note, 0.25, now, 0.12);
 
     if (musicStep % 2 === 0) {
-      musicNote(note / 2, 0.34, now, 0.055);
+      musicNote(note / 2, 0.34, now, 0.075);
     }
 
     if (musicStep % 4 === 0) {
-      musicNote(note * 1.5, 0.16, now + 0.04, 0.035);
+      musicNote(note * 1.5, 0.16, now + 0.04, 0.05);
     }
   } else {
-    musicNote(note, 0.31, now, 0.075);
+    musicNote(note, 0.31, now, 0.11);
 
     if (musicStep % 4 === 0) {
-      musicNote(note / 2, 0.42, now, 0.05);
+      musicNote(note / 2, 0.42, now, 0.075);
     }
   }
 
@@ -153,8 +189,6 @@ function playMusicStep(mode, notes) {
 function startMusic(mode = 'lobby') {
   const requestedMode = mode === 'game' ? 'game' : 'lobby';
 
-  // Remember the requested soundtrack even if the browser
-  // temporarily blocks audio playback.
   musicMode = requestedMode;
   musicRequest++;
 
@@ -169,47 +203,38 @@ function startMusic(mode = 'lobby') {
 
   musicStep = 0;
 
-  getAudio()
-    .then(ctx => {
+  getAudio().then(ctx => {
+    if (
+      !ctx ||
+      !musicGain ||
+      !musicEnabled ||
+      request !== musicRequest ||
+      musicMode !== requestedMode
+    ) return;
+
+    musicGain.gain.cancelScheduledValues(ctx.currentTime);
+    musicGain.gain.setTargetAtTime(
+      1.2,
+      ctx.currentTime,
+      0.18
+    );
+
+    const notes = requestedMode === 'game'
+      ? gameNotes
+      : lobbyNotes;
+
+    playMusicStep(requestedMode, notes);
+
+    musicTimer = setInterval(() => {
       if (
-        !ctx ||
-        !musicGain ||
         !musicEnabled ||
-        request !== musicRequest ||
-        musicMode !== requestedMode
+        musicMode !== requestedMode ||
+        request !== musicRequest
       ) return;
 
-      const notes = requestedMode === 'game'
-        ? gameNotes
-        : lobbyNotes;
-
-      const volume = requestedMode === 'game'
-        ? 0.50
-       : 0.45;
-
-      musicGain.gain.cancelScheduledValues(ctx.currentTime);
-      musicGain.gain.setTargetAtTime(
-        volume,
-        ctx.currentTime,
-        0.18
-      );
-
       playMusicStep(requestedMode, notes);
-
-      musicTimer = setInterval(() => {
-        if (
-          !musicEnabled ||
-          musicMode !== requestedMode ||
-          request !== musicRequest
-        ) return;
-
-        playMusicStep(requestedMode, notes);
-      }, requestedMode === 'game' ? 290 : 350);
-    })
-    .catch(() => {
-      // The requested mode is retained.
-      // The first normal user interaction will retry it.
-    });
+    }, requestedMode === 'game' ? 290 : 350);
+  }).catch(() => {});
 }
 
 function stopMusic() {
@@ -234,6 +259,7 @@ function stopMusic() {
 
 function setMusicEnabled(enabled) {
   musicEnabled = Boolean(enabled);
+  saveSettings();
 
   if (!musicEnabled) {
     stopMusic();
@@ -244,39 +270,54 @@ function setMusicEnabled(enabled) {
 
 function setEffectsEnabled(enabled) {
   effectsEnabled = Boolean(enabled);
+  saveSettings();
 
   if (effectsGain && audioContext) {
     effectsGain.gain.setTargetAtTime(
-      effectsEnabled ? 0.85 : 0,
+      effectsEnabled ? effectsVolume : 0,
       audioContext.currentTime,
       0.04
     );
   }
 }
 
+function setMusicVolume(value) {
+  musicVolume = Math.max(0, Math.min(1, Number(value)));
+  saveSettings();
+}
+
+function setEffectsVolume(value) {
+  effectsVolume = Math.max(0, Math.min(1, Number(value)));
+  saveSettings();
+
+  if (effectsGain && audioContext) {
+    effectsGain.gain.setTargetAtTime(
+      effectsEnabled ? effectsVolume : 0,
+      audioContext.currentTime,
+      0.04
+    );
+  }
+}
+
+function getSettings() {
+  return {
+    musicEnabled,
+    effectsEnabled,
+    musicVolume,
+    effectsVolume
+  };
+}
+
 function retryRequestedMusic() {
   if (!musicEnabled || !musicMode) return;
-
-  const requestedMode = musicMode;
-
-  getAudio()
-    .then(ctx => {
-      if (
-        !ctx ||
-        !musicEnabled ||
-        musicMode !== requestedMode
-      ) return;
-
-      startMusic(requestedMode);
-    })
-    .catch(() => {});
+  startMusic(musicMode);
 }
 
 function announceJoin(displayName) {
   if (!effectsEnabled) return;
 
-  playTone(740, 0.12, 'triangle', 0.2);
-  playTone(988, 0.16, 'triangle', 0.21, 0.12);
+  playTone(740, 0.12, 'triangle', 0.24);
+  playTone(988, 0.16, 'triangle', 0.25, 0.12);
 
   if ('speechSynthesis' in window) {
     window.speechSynthesis.cancel();
@@ -287,7 +328,7 @@ function announceJoin(displayName) {
 
     message.rate = 1;
     message.pitch = 1.12;
-    message.volume = 0.9;
+    message.volume = effectsVolume;
 
     window.speechSynthesis.speak(message);
   }
@@ -299,51 +340,52 @@ export const sounds = {
   stopMusic,
   setMusicEnabled,
   setEffectsEnabled,
+  setMusicVolume,
+  setEffectsVolume,
+  getSettings,
   announceJoin,
 
   click() {
-    playTone(520, 0.08, 'triangle', 0.17);
-    playTone(780, 0.07, 'sine', 0.14, 0.04);
+    playTone(520, 0.08, 'triangle', 0.22);
+    playTone(780, 0.07, 'sine', 0.19, 0.04);
   },
 
   hover() {
-    playTone(680, 0.05, 'sine', 0.11);
+    playTone(680, 0.05, 'sine', 0.15);
   },
 
   select() {
-    playTone(520, 0.09, 'sine', 0.18);
-    playTone(740, 0.1, 'sine', 0.19, 0.08);
-    playTone(980, 0.13, 'triangle', 0.17, 0.16);
+    playTone(520, 0.09, 'sine', 0.23);
+    playTone(740, 0.1, 'sine', 0.24, 0.08);
+    playTone(980, 0.13, 'triangle', 0.22, 0.16);
   },
 
   gameStart() {
-    playTone(440, 0.14, 'triangle', 0.21);
-    playTone(554, 0.14, 'triangle', 0.21, 0.14);
-    playTone(659, 0.18, 'triangle', 0.22, 0.28);
-    playTone(880, 0.3, 'sine', 0.23, 0.42);
+    playTone(440, 0.14, 'triangle', 0.25);
+    playTone(554, 0.14, 'triangle', 0.25, 0.14);
+    playTone(659, 0.18, 'triangle', 0.26, 0.28);
+    playTone(880, 0.3, 'sine', 0.27, 0.42);
   },
 
   correct() {
-    playTone(660, 0.11, 'sine', 0.21);
-    playTone(880, 0.14, 'sine', 0.22, 0.11);
-    playTone(1100, 0.19, 'triangle', 0.21, 0.23);
+    playTone(660, 0.11, 'sine', 0.25);
+    playTone(880, 0.14, 'sine', 0.26, 0.11);
+    playTone(1100, 0.19, 'triangle', 0.25, 0.23);
   },
 
   wrong() {
-    playTone(260, 0.15, 'sawtooth', 0.18);
-    playTone(190, 0.2, 'triangle', 0.19, 0.13);
+    playTone(260, 0.15, 'sawtooth', 0.22);
+    playTone(190, 0.2, 'triangle', 0.23, 0.13);
   },
 
   victory() {
-    playTone(523, 0.16, 'triangle', 0.22);
-    playTone(659, 0.16, 'triangle', 0.22, 0.15);
-    playTone(784, 0.16, 'triangle', 0.23, 0.3);
-    playTone(1047, 0.36, 'triangle', 0.24, 0.45);
+    playTone(523, 0.16, 'triangle', 0.26);
+    playTone(659, 0.16, 'triangle', 0.26, 0.15);
+    playTone(784, 0.16, 'triangle', 0.27, 0.3);
+    playTone(1047, 0.36, 'triangle', 0.28, 0.45);
   }
 };
 
-// Retry audio after ordinary user interactions.
-// No dedicated sound-enable button is required.
 if (typeof document !== 'undefined') {
   let lastHoverTime = 0;
 
