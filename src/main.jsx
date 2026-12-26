@@ -11,7 +11,7 @@ import './lobby-updates.css';
 import { supabase } from './supabase.js';
 import { sounds } from './sounds.js';
 
-const initialQuestions = [];
+const initialQuestionBanks = { tug: [], mine: [], tilt: [] };
 
 const games = [
   { id: 'tug', name: 'Tug of War', desc: 'Answer correctly to pull the rope towards your team.', tag: 'TEAM BATTLE', emoji: '🪢' },
@@ -1384,6 +1384,260 @@ function TugOfWar({ room, players, currentUserId, isHost, questions, rounds, onE
    MAIN APPLICATION
 ========================================= */
 
+/* =========================================
+   HEAD TILT QUIZ — TWO-CHOICE CAMERA GAME
+========================================= */
+function HeadTiltQuiz({ room, players, currentUserId, isHost, questions, rounds, onExit }) {
+  const [gameState, setGameState] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [cameraStatus, setCameraStatus] = useState('Camera is not on yet.');
+  const [cameraError, setCameraError] = useState('');
+  const [detectedDirection, setDetectedDirection] = useState(null);
+  const [submitted, setSubmitted] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(0);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const landmarkerRef = useRef(null);
+  const animationRef = useRef(null);
+  const busyRef = useRef(false);
+  const roomId = room?.id;
+  const myPlayer = players.find(player => player.userId === currentUserId);
+  const myTeam = myPlayer?.team;
+  const myRep = gameState?.representatives?.[myTeam];
+  const isRepresentative = Boolean(myPlayer && myRep === myPlayer.id);
+  const round = gameState?.round || 1;
+  const question = gameState?.questions?.[round - 1];
+  const phase = gameState?.phase || 'vote';
+  const scores = gameState?.scores || { red: 0, blue: 0 };
+  const finished = gameState?.status === 'finished';
+
+  async function writeState(next) {
+    const { error } = await supabase.from('game_rooms').update({
+      game_state: next,
+      current_round: next.round || 1,
+      active_game: 'tilt',
+      status: next.status === 'finished' ? 'finished' : 'playing'
+    }).eq('id', roomId);
+    if (error) throw error;
+    setGameState(next);
+  }
+
+  useEffect(() => {
+    if (!roomId) return;
+    let mounted = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.from('game_rooms').select('game_state').eq('id', roomId).single();
+        if (error) throw error;
+        if (mounted && data?.game_state?.status) setGameState(data.game_state);
+      } catch (error) {
+        console.error('Could not load Head Tilt:', error);
+      } finally { if (mounted) setLoading(false); }
+    }
+    load();
+    const channel = supabase.channel(`tilt-state-${roomId}`).on('postgres_changes', {
+      event: 'UPDATE', schema: 'public', table: 'game_rooms', filter: `id=eq.${roomId}`
+    }, payload => {
+      if (mounted && payload.new?.game_state?.status) setGameState(payload.new.game_state);
+    }).subscribe();
+    return () => { mounted = false; supabase.removeChannel(channel); };
+  }, [roomId]);
+
+  useEffect(() => {
+    setSubmitted(false);
+    setDetectedDirection(null);
+  }, [round, phase]);
+
+  useEffect(() => {
+    if (!gameState?.deadline || !['question','reveal'].includes(phase)) return;
+    const tick = () => setTimeLeft(Math.max(0, Math.ceil((gameState.deadline - Date.now()) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 150);
+    return () => window.clearInterval(timer);
+  }, [gameState?.deadline, phase]);
+
+  async function voteFor(playerId) {
+    if (!myPlayer || !myTeam || phase !== 'vote' || playerId === room?.hostId) return;
+    try {
+      const { data, error } = await supabase.from('game_rooms').select('game_state').eq('id', roomId).single();
+      if (error) throw error;
+      const latest = data.game_state;
+      const next = { ...latest, votes: { ...(latest.votes || {}), [myPlayer.id]: playerId } };
+      await writeState(next);
+    } catch (error) {
+      console.error('Vote could not be saved:', error);
+      setCameraError('Your vote could not be saved. Try again.');
+    }
+  }
+
+  async function lockRepresentatives() {
+    if (!isHost || phase !== 'vote') return;
+    try {
+      const { data, error } = await supabase.from('game_rooms').select('game_state').eq('id', roomId).single();
+      if (error) throw error;
+      const latest = data.game_state;
+      const reps = {};
+      ['red','blue'].forEach(team => {
+        const members = players.filter(player => player.team === team && player.userId !== room?.hostId);
+        const counts = {};
+        members.forEach(player => { const choice = latest.votes?.[player.id]; if (members.some(member => member.id === choice)) counts[choice] = (counts[choice] || 0) + 1; });
+        reps[team] = members.sort((a,b) => (counts[b.id] || 0) - (counts[a.id] || 0))[0]?.id || null;
+      });
+      if (!reps.red || !reps.blue) { setCameraError('Both teams need at least one player.'); return; }
+      await writeState({ ...latest, representatives: reps, phase: 'question', deadline: Date.now() + 20000, round: 1 });
+      setCameraError('');
+    } catch (error) { console.error('Could not lock representatives:', error); setCameraError('Could not lock the team votes. Try again.'); }
+  }
+
+  async function submitDirection(direction) {
+    if (!isRepresentative || submitted || phase !== 'question' || timeLeft <= 0 || busyRef.current) return;
+    busyRef.current = true;
+    const option = direction === 'left' ? 0 : 1;
+    setSubmitted(true);
+    setDetectedDirection(direction);
+    try {
+      const { error } = await supabase.from('game_answers').insert({
+        room_id: roomId, player_id: myPlayer.id, round_number: round,
+        selected_option: option, is_correct: option === Number(question?.answer)
+      });
+      if (error && error.code !== '23505') throw error;
+      setCameraStatus(`Locked: ${direction.toUpperCase()}`);
+    } catch (error) {
+      console.error('Head Tilt answer failed:', error);
+      setSubmitted(false);
+      setCameraStatus('Could not submit. Try again.');
+    } finally { busyRef.current = false; }
+  }
+
+  async function advanceHeadRound() {
+    if (!isHost || !gameState || phase !== 'question') return;
+    try {
+      const { data: roomData, error: roomError } = await supabase.from('game_rooms').select('game_state').eq('id', roomId).single();
+      if (roomError) throw roomError;
+      const latest = roomData.game_state;
+      if (Date.now() < latest.deadline) return;
+      const { data: answers, error: answerError } = await supabase.from('game_answers').select('player_id, selected_option').eq('room_id', roomId).eq('round_number', latest.round);
+      if (answerError) throw answerError;
+      const nextScores = { red: Number(latest.scores?.red || 0), blue: Number(latest.scores?.blue || 0) };
+      const correct = {};
+      ['red','blue'].forEach(team => {
+        const repId = latest.representatives?.[team];
+        const answer = (answers || []).find(item => item.player_id === repId);
+        correct[team] = Boolean(answer && Number(answer.selected_option) === Number(latest.questions[latest.round - 1]?.answer));
+        if (correct[team]) nextScores[team] += 1;
+      });
+      const lastRound = latest.round >= latest.questions.length;
+      const winner = nextScores.red >= 5 ? 'red' : nextScores.blue >= 5 ? 'blue' : lastRound ? (nextScores.red > nextScores.blue ? 'red' : nextScores.blue > nextScores.red ? 'blue' : 'draw') : null;
+      await writeState({ ...latest, scores: nextScores, phase: 'reveal', lastResult: { correct, answers: (answers || []).length }, pendingWinner: winner, deadline: Date.now() + 4000 });
+    } catch (error) { console.error('Head Tilt round could not finish:', error); }
+  }
+
+  async function continueAfterReveal() {
+    if (!isHost || phase !== 'reveal') return;
+    if (gameState.pendingWinner) {
+      await writeState({ ...gameState, status: 'finished', phase: 'finished', winner: gameState.pendingWinner });
+      return;
+    }
+    const nextRound = round + 1;
+    await writeState({ ...gameState, round: nextRound, phase: 'question', deadline: Date.now() + 20000, pendingWinner: null, lastResult: null });
+  }
+
+  useEffect(() => {
+    if (!isHost || phase !== 'question' || timeLeft !== 0 || !gameState) return;
+    advanceHeadRound();
+  }, [isHost, phase, timeLeft, gameState?.round]);
+
+  // MediaPipe Face Landmarker detects the angle of the eyes to read a left/right head tilt.
+  useEffect(() => {
+    if (!isRepresentative || phase !== 'question' || submitted) return;
+    let cancelled = false;
+    let stream;
+    async function startCamera() {
+      try {
+        setCameraStatus('Requesting camera access...');
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+        if (cancelled) { stream.getTracks().forEach(track => track.stop()); return; }
+        streamRef.current = stream;
+        if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+        setCameraStatus('Camera ready. Tilt your head left or right.');
+        if (!window.FaceLandmarker) {
+          await new Promise((resolve, reject) => {
+            const existing = document.querySelector('script[data-mediapipe-face]');
+            if (existing) { existing.addEventListener('load', resolve, { once: true }); existing.addEventListener('error', reject, { once: true }); if (window.FaceLandmarker) resolve(); return; }
+            const script = document.createElement('script');
+            script.dataset.mediapipeFace = 'true';
+            script.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.js';
+            script.onload = resolve; script.onerror = reject; document.head.appendChild(script);
+          });
+        }
+        const vision = await window.FaceLandmarker.createFromOptions(
+          await window.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'),
+          { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: 'GPU' }, runningMode: 'VIDEO', numFaces: 1 }
+        );
+        if (cancelled) { vision.close(); return; }
+        landmarkerRef.current = vision;
+        let lastDirection = null;
+        let stableFrames = 0;
+        const detect = () => {
+          if (cancelled || !videoRef.current || !landmarkerRef.current || submitted) return;
+          if (videoRef.current.readyState >= 2) {
+            const result = landmarkerRef.current.detectForVideo(videoRef.current, performance.now());
+            const face = result.faceLandmarks?.[0];
+            if (face) {
+              const leftEye = face[33], rightEye = face[263];
+              const angle = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
+              const direction = angle > 0.13 ? 'right' : angle < -0.13 ? 'left' : null;
+              if (direction && direction === lastDirection) stableFrames += 1;
+              else { lastDirection = direction; stableFrames = direction ? 1 : 0; }
+              setDetectedDirection(direction);
+              if (stableFrames >= 7 && direction) { submitDirection(direction); return; }
+            } else { lastDirection = null; stableFrames = 0; setDetectedDirection(null); }
+          }
+          animationRef.current = requestAnimationFrame(detect);
+        };
+        detect();
+      } catch (error) {
+        console.error('Head Tilt camera setup failed:', error);
+        setCameraError('Camera or face detection is unavailable. Allow camera access and use the LEFT / RIGHT buttons instead.');
+        setCameraStatus('Manual answer mode');
+      }
+    }
+    startCamera();
+    return () => {
+      cancelled = true;
+      if (animationRef.current) cancelAnimationFrame(animationRef.current);
+      if (landmarkerRef.current) { landmarkerRef.current.close(); landmarkerRef.current = null; }
+      if (streamRef.current) { streamRef.current.getTracks().forEach(track => track.stop()); streamRef.current = null; }
+    };
+  }, [isRepresentative, phase, round, submitted]);
+
+  async function returnToLobby() {
+    if (isHost) {
+      const { error } = await supabase.from('game_rooms').update({ status: 'waiting', active_game: null, game_state: {}, current_round: 0 }).eq('id', roomId);
+      if (error) console.error('Could not return to lobby:', error);
+    }
+    onExit();
+  }
+
+  if (loading || !gameState) return <main className="wrap"><section className="panel" style={{ marginTop: 40, padding: 35, textAlign: 'center' }}><h1>🤪 Preparing Head Tilt...</h1><p>Getting the teams ready.</p></section></main>;
+
+  if (finished) return <main className="wrap"><section className="panel" style={{ marginTop: 40, padding: 35, textAlign: 'center' }}><div style={{ fontSize: 64 }}>🏆</div><h1>{gameState.winner === 'draw' ? "IT'S A DRAW!" : `TEAM ${String(gameState.winner || '').toUpperCase()} WINS!`}</h1><p>Red: {scores.red} points · Blue: {scores.blue} points</p>{isHost ? <button className="primary" onClick={returnToLobby}>Return to lobby</button> : <p>Waiting for the host to return to the lobby.</p>}</section></main>;
+
+  const teamMembers = myTeam ? players.filter(player => player.team === myTeam && player.userId !== room?.hostId) : [];
+  const myVote = gameState.votes?.[myPlayer?.id];
+
+  return <main className="wrap" style={{ paddingTop: 25, paddingBottom: 50 }}>
+    <section className="panel" style={{ padding: 22, marginTop: 18 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}><button className="back" onClick={returnToLobby}>← Lobby</button><b>ROUND {round} / {gameState.questions.length}</b></div>
+      <div style={{ textAlign: 'center', margin: '20px 0' }}><div className="eyebrow">FACE-OFF · TWO CHOICES</div><h1 style={{ fontSize: 'clamp(30px,5vw,48px)' }}>🤪 HEAD TILT QUIZ</h1><p>Team Red: {scores.red} points · Team Blue: {scores.blue} points</p></div>
+      {phase === 'vote' && <div style={{ maxWidth: 720, margin: 'auto' }}><h2 style={{ textAlign: 'center' }}>Vote for your team's representative</h2><p style={{ textAlign: 'center' }}>Every team member can vote for one player on their own team. The host locks the votes when everyone is ready.</p>{['red','blue'].map(team => <div key={team} style={{ border: '1px solid #ddd', borderRadius: 14, padding: 16, margin: '12px 0' }}><h3>TEAM {team.toUpperCase()}</h3>{players.filter(player => player.team === team && player.userId !== room?.hostId).map(player => <button key={player.id} className={myVote === player.id ? 'secondary' : 'primary'} style={{ margin: 5 }} onClick={() => myTeam === team && voteFor(player.id)} disabled={myTeam !== team}>{player.name}{gameState.votes?.[myPlayer?.id] === player.id ? ' ✓ Your vote' : ''}</button>)}</div>)}{myTeam && <p style={{ textAlign: 'center' }}>{myVote ? 'Your vote is saved.' : 'Choose a teammate above.'}</p>}{isHost && <div style={{ textAlign: 'center', marginTop: 18 }}><button className="primary" onClick={lockRepresentatives}>Lock votes & choose representatives</button></div>}</div>}
+      {phase === 'question' && <div style={{ maxWidth: 760, margin: 'auto', textAlign: 'center' }}><div style={{ fontSize: 20, fontWeight: 900, margin: '10px 0' }}>{timeLeft} SECONDS</div><h2 style={{ fontSize: 'clamp(22px,4vw,34px)' }}>{question?.q}</h2><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, margin: '20px 0' }}><div style={{ background: '#ffe7e7', borderRadius: 14, padding: 20 }}><div style={{ fontSize: 36 }}>⬅️</div><b>LEFT</b><p>{question?.options?.[0]}</p></div><div style={{ background: '#e6efff', borderRadius: 14, padding: 20 }}><div style={{ fontSize: 36 }}>➡️</div><b>RIGHT</b><p>{question?.options?.[1]}</p></div></div>{isRepresentative ? <><p><b>You are your team's representative.</b> Allow camera access, then tilt your head.</p><video ref={videoRef} muted playsInline autoPlay style={{ width: 'min(100%, 360px)', borderRadius: 16, background: '#111', transform: 'scaleX(-1)' }} /><p>{cameraStatus}</p>{detectedDirection && <p>Detected: {detectedDirection.toUpperCase()}</p>}<div style={{ display: 'flex', justifyContent: 'center', gap: 12 }}><button className="primary" disabled={submitted} onClick={() => submitDirection('left')}>⬅ LEFT</button><button className="primary" disabled={submitted} onClick={() => submitDirection('right')}>RIGHT ➡</button></div></> : <p>{myTeam ? `Your team's representative is ${players.find(player => player.id === myRep)?.name || 'being selected'}.` : 'You are the host. Watch the face-off!'}</p>}{cameraError && <p style={{ color: '#b33' }}>{cameraError}</p>}</div>}
+      {phase === 'reveal' && <div style={{ textAlign: 'center', padding: 20 }}><div style={{ fontSize: 50 }}>🎉</div><h2>ROUND {round} RESULTS</h2><p>Team Red: {gameState.lastResult?.correct?.red ? 'Correct! +1' : 'No point'}</p><p>Team Blue: {gameState.lastResult?.correct?.blue ? 'Correct! +1' : 'No point'}</p>{isHost ? <button className="primary" onClick={continueAfterReveal}>{gameState.pendingWinner ? 'Show winner' : 'Next question'}</button> : <p>Waiting for the host to continue.</p>}</div>}
+      {cameraError && phase !== 'question' && <p style={{ color: '#b33', textAlign: 'center' }}>{cameraError}</p>}
+    </section>
+  </main>;
+}
+
 function App() {
   const [view, setView] = useState(() =>
     new URLSearchParams(window.location.search).has('room') ? 'join' : 'home'
@@ -1395,7 +1649,17 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [isAssigning, setIsAssigning] = useState(false);
   const [orbitPlayers, setOrbitPlayers] = useState([]);
-  const [questions, setQuestions] = useState(initialQuestions);
+  const [questionBanks, setQuestionBanks] = useState(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('deg-question-banks-v1') || 'null');
+      return saved && typeof saved === 'object'
+        ? { tug: Array.isArray(saved.tug) ? saved.tug : [], mine: Array.isArray(saved.mine) ? saved.mine : [], tilt: Array.isArray(saved.tilt) ? saved.tilt : [] }
+        : initialQuestionBanks;
+    } catch {
+      return initialQuestionBanks;
+    }
+  });
+  const [questionBankGame, setQuestionBankGame] = useState('tug');
   const [selectedGame, setSelectedGame] = useState('tug');
   const [activeGame, setActiveGame] = useState(null);
   const [notice, setNotice] = useState('Your game room is ready to customise.');
@@ -1406,11 +1670,24 @@ function App() {
     answer: 0
   });
   const [showAdd, setShowAdd] = useState(false);
+  const [editingQuestionId, setEditingQuestionId] = useState(null);
   const [rounds, setRounds] = useState(5);
   const [joinPin, setJoinPin] = useState(() =>
     new URLSearchParams(window.location.search).get('room') || ''
   );
   const [joinName, setJoinName] = useState('');
+
+  const questions = questionBanks[selectedGame] || [];
+  const bankQuestions = questionBanks[questionBankGame] || [];
+  const bankGameInfo = games.find(game => game.id === questionBankGame) || games[0];
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('deg-question-banks-v1', JSON.stringify(questionBanks));
+    } catch (error) {
+      console.warn('Could not save the question bank in this browser:', error);
+    }
+  }, [questionBanks]);
 
   // Separate background music for the lobby and active game. Existing sound effects are untouched.
   useEffect(() => {
@@ -1680,10 +1957,10 @@ function App() {
         },
         payload => {
           if (
-            payload.new.active_game === 'tug' &&
+            ['tug', 'tilt'].includes(payload.new.active_game) &&
             ['playing', 'finished'].includes(payload.new.status)
           ) {
-            setActiveGame('tug');
+            setActiveGame(payload.new.active_game);
             // Start game music immediately for players entering through realtime updates.
             sounds.startMusic('game');
             setView('game');
@@ -1720,31 +1997,34 @@ function App() {
       return;
     }
 
-    if (id !== 'tug') {
-      setNotice('Tug of War is being built first. The other games are coming next.');
+    if (!['tug', 'tilt'].includes(id)) {
+      setNotice('This game is coming next. Head Tilt Quiz and Tug of War are available now.');
       return;
     }
 
-    if (!questions.length) {
-      setNotice('Add at least one question before starting Tug of War.');
+    const gameQuestions = questionBanks[id] || [];
+    if (!gameQuestions.length) {
+      setQuestionBankGame(id);
+      setNotice(`Add at least one question before starting ${games.find(game => game.id === id)?.name || 'this game'}.`);
       setView('question-bank');
       return;
     }
 
-    const selectedQuestions = questions.slice(0, Math.min(rounds, questions.length));
+    const selectedQuestions = gameQuestions.slice(0, Math.min(rounds, gameQuestions.length)).map(question => ({
+      ...question,
+      options: id === 'tilt' ? question.options.slice(0, 2) : question.options,
+      answer: id === 'tilt' ? (Number(question.answer) === 1 ? 1 : 0) : question.answer
+    }));
 
-    const initialState = {
-      status: 'playing',
-      phase: 'question',
-      round: 1,
-      rope: 50,
-      scores: { red: 0, blue: 0 },
-      questions: selectedQuestions,
-      deadline: Date.now() + ROUND_TIME * 1000,
-      revealUntil: null,
-      pendingWinner: null,
-      winner: null,
-      lastResult: null
+    const initialState = id === 'tilt' ? {
+      status: 'playing', phase: 'vote', round: 1, scores: { red: 0, blue: 0 },
+      questions: selectedQuestions, votes: {}, representatives: { red: null, blue: null },
+      deadline: null, pendingWinner: null, winner: null, lastResult: null
+    } : {
+      status: 'playing', phase: 'question', round: 1, rope: 50,
+      scores: { red: 0, blue: 0 }, questions: selectedQuestions,
+      deadline: Date.now() + ROUND_TIME * 1000, revealUntil: null,
+      pendingWinner: null, winner: null, lastResult: null
     };
 
     setBusy(true);
@@ -1753,7 +2033,7 @@ function App() {
       const { error } = await supabase
         .from('game_rooms')
         .update({
-          active_game: 'tug',
+          active_game: id,
           game_state: initialState,
           current_round: 1,
           status: 'playing'
@@ -1762,13 +2042,13 @@ function App() {
 
       if (error) throw error;
 
-      setActiveGame('tug');
+      setActiveGame(id);
       // Start game music directly from the host's Start Game click.
       sounds.startMusic('game');
       setView('game');
     } catch (error) {
       console.error('Could not start game:', error);
-      setNotice(error.message || 'Could not start Tug of War.');
+      setNotice(error.message || `Could not start ${id === 'tilt' ? 'Head Tilt Quiz' : 'Tug of War'}.`);
     } finally {
       setBusy(false);
     }
@@ -1777,21 +2057,27 @@ function App() {
   function addQuestion() {
     const questionText = newQuestion.q.trim();
 
-    if (!questionText || newQuestion.options.some(option => !option.trim())) {
-      setNotice('Enter a question and all four answer options before saving.');
+    const optionCount = questionBankGame === 'tilt' ? 2 : 4;
+    const chosenOptions = newQuestion.options.slice(0, optionCount);
+    if (!questionText || chosenOptions.some(option => !option.trim())) {
+      setNotice(`Enter a question and all ${optionCount} answer choices before saving.`);
       return;
     }
 
-    setQuestions(previous => [
+    const savedQuestion = {
+      ...newQuestion,
+      q: questionText,
+      options: chosenOptions.map(option => option.trim()),
+      id: editingQuestionId || Date.now(),
+      difficulty: 'Medium'
+    };
+
+    setQuestionBanks(previous => ({
       ...previous,
-      {
-        ...newQuestion,
-        q: questionText,
-        options: newQuestion.options.map(option => option.trim()),
-        id: Date.now(),
-        difficulty: 'Medium'
-      }
-    ]);
+      [questionBankGame]: editingQuestionId
+        ? (previous[questionBankGame] || []).map(question => question.id === editingQuestionId ? savedQuestion : question)
+        : [...(previous[questionBankGame] || []), savedQuestion]
+    }));
 
     setNewQuestion({
       q: '',
@@ -1801,7 +2087,8 @@ function App() {
     });
 
     setShowAdd(false);
-    setNotice('Question saved to this browser session.');
+    setEditingQuestionId(null);
+    setNotice('Question saved in this browser.');
   }
 
   const assignedPlayers = players.filter(player => !hostPlayer(player) && player.team);
@@ -2123,8 +2410,8 @@ function App() {
                     <button className="primary full" onClick={() => startGame(selectedGame)} disabled={busy || isAssigning || !allParticipantsAssigned}>
                       <Play size={17} fill="currentColor" /> Start game
                     </button>
-                    <button className="secondary full question-bank-link" onClick={() => setView('question-bank')}>
-                      <BookOpen size={16} /> Question Bank ({questions.length})
+                    <button className="secondary full question-bank-link" onClick={() => { setQuestionBankGame(selectedGame); setShowAdd(false); setView('question-bank'); }}>
+                      <BookOpen size={16} /> Question Bank
                     </button>
                   </div>
                 </div>
@@ -2150,13 +2437,33 @@ function App() {
           <div className="page-heading">
             <div className="eyebrow"><BookOpen size={15} /> HOST CONTENT</div>
             <h1>QUESTION <span>BANK.</span></h1>
-            <p>Manage the questions and correct answers used during your games.</p>
+            <p>Choose a game below to view and manage only that game's questions.</p>
           </div>
 
           <section className="panel question-panel standalone-question-panel">
+            <div className="game-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14, marginBottom: 24 }}>
+              {games.map(game => (
+                <button
+                  type="button"
+                  key={game.id}
+                  onClick={() => { setQuestionBankGame(game.id); setShowAdd(false); setEditingQuestionId(null); }}
+                  aria-pressed={questionBankGame === game.id}
+                  className={questionBankGame === game.id ? 'primary' : 'secondary'}
+                  style={{ minHeight: 104, padding: 16, textAlign: 'left', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, outline: questionBankGame === game.id ? '3px solid rgba(124, 92, 255, .25)' : 'none' }}
+                >
+                  <span style={{ fontSize: 25 }}>{game.emoji}</span>
+                  <b>{game.name}</b>
+                  <small>{(questionBanks[game.id] || []).length} questions</small>
+                </button>
+              ))}
+            </div>
+
             <div className="panel-head">
-              <h2>Saved questions <em>{questions.length}</em></h2>
-              <button className="primary" onClick={() => setShowAdd(value => !value)}><Plus size={16} /> Add question</button>
+              <div>
+                <h2>{bankGameInfo.name} questions <em>{bankQuestions.length}</em></h2>
+                <p className="muted">{questionBankGame === 'tilt' ? 'Each question has a LEFT answer and a RIGHT answer.' : 'Each question has four answer choices.'}</p>
+              </div>
+              <button className="primary" onClick={() => { setEditingQuestionId(null); setNewQuestion({ q: '', category: 'General Knowledge', options: ['', '', '', ''], answer: 0 }); setShowAdd(value => !value); }}><Plus size={16} /> Add question</button>
             </div>
 
             {showAdd && (
@@ -2164,7 +2471,7 @@ function App() {
                 <input className="text-input" value={newQuestion.q} onChange={event => setNewQuestion(q => ({ ...q, q: event.target.value }))} placeholder="Type your question" />
                 <input className="text-input" value={newQuestion.category} onChange={event => setNewQuestion(q => ({ ...q, category: event.target.value }))} placeholder="Category" />
 
-                {newQuestion.options.map((option, index) => (
+                {newQuestion.options.slice(0, questionBankGame === 'tilt' ? 2 : 4).map((option, index) => (
                   <input
                     className="text-input"
                     key={index}
@@ -2173,34 +2480,34 @@ function App() {
                       ...q,
                       options: q.options.map((value, i) => i === index ? event.target.value : value)
                     }))}
-                    placeholder={`Option ${String.fromCharCode(65 + index)}`}
+                    placeholder={questionBankGame === 'tilt' ? (index === 0 ? 'LEFT answer' : 'RIGHT answer') : `Option ${String.fromCharCode(65 + index)}`}
                   />
                 ))}
 
                 <label>
                   Correct answer
                   <select value={newQuestion.answer} onChange={event => setNewQuestion(q => ({ ...q, answer: Number(event.target.value) }))}>
-                    {newQuestion.options.map((_, index) => (
-                      <option key={index} value={index}>Option {String.fromCharCode(65 + index)}</option>
+                    {newQuestion.options.slice(0, questionBankGame === 'tilt' ? 2 : 4).map((_, index) => (
+                      <option key={index} value={index}>{questionBankGame === 'tilt' ? (index === 0 ? 'LEFT' : 'RIGHT') : `Option ${String.fromCharCode(65 + index)}`}</option>
                     ))}
                   </select>
                 </label>
 
                 <div className="form-actions">
-                  <button className="primary" onClick={addQuestion}>Save question</button>
-                  <button className="secondary" onClick={() => setShowAdd(false)}>Cancel</button>
+                  <button className="primary" onClick={addQuestion}>{editingQuestionId ? 'Update question' : 'Save question'}</button>
+                  <button className="secondary" onClick={() => { setShowAdd(false); setEditingQuestionId(null); }}>Cancel</button>
                 </div>
               </div>
             )}
 
             <div className="question-list">
-              {questions.length === 0 ? (
+              {bankQuestions.length === 0 ? (
                 <div className="empty-questions" style={{ padding: 24, textAlign: 'center' }}>
                   <BookOpen size={28} />
-                  <h3>No questions added yet</h3>
-                  <p className="muted">Add your own questions to start a game of Tug of War.</p>
+                  <h3>No {bankGameInfo.name} questions yet</h3>
+                  <p className="muted">Add questions here. They will be saved only to {bankGameInfo.name}.</p>
                 </div>
-              ) : questions.map((question, index) => (
+              ) : bankQuestions.map((question, index) => (
                 <article className="bank-question" key={question.id}>
                   <div className="bank-question-title">
                     <span className="q-number">{String(index + 1).padStart(2, '0')}</span>
@@ -2208,12 +2515,16 @@ function App() {
                       <b>{question.q}</b>
                       <small>{question.category} · {question.difficulty}</small>
                     </div>
+                    <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+                      <button className="secondary" type="button" onClick={() => { setEditingQuestionId(question.id); setNewQuestion({ q: question.q, category: question.category || 'General Knowledge', options: [...question.options, '', '', '', ''].slice(0, 4), answer: Number(question.answer) || 0 }); setShowAdd(true); }}>Edit</button>
+                      <button className="secondary" type="button" onClick={() => setQuestionBanks(previous => ({ ...previous, [questionBankGame]: (previous[questionBankGame] || []).filter(item => item.id !== question.id) }))}>Delete</button>
+                    </div>
                   </div>
 
                   <div className="bank-options">
                     {question.options.map((option, optionIndex) => (
                       <div className={optionIndex === question.answer ? 'bank-option correct-answer' : 'bank-option'} key={optionIndex}>
-                        <b>{String.fromCharCode(65 + optionIndex)}.</b> {option}
+                        <b>{questionBankGame === 'tilt' ? (optionIndex === 0 ? 'LEFT.' : 'RIGHT.') : `${String.fromCharCode(65 + optionIndex)}.`}</b> {option}
                         {optionIndex === question.answer && <span><Check size={13} /> CORRECT</span>}
                       </div>
                     ))}
@@ -2250,11 +2561,23 @@ function App() {
         />
       )}
 
-      {view === 'game' && activeGame !== 'tug' && (
+      {view === 'game' && activeGame === 'tilt' && (
+        <HeadTiltQuiz
+          room={room}
+          players={players}
+          currentUserId={currentUserId}
+          isHost={isHost}
+          questions={questions}
+          rounds={rounds}
+          onExit={() => { setActiveGame(null); setView('lobby'); }}
+        />
+      )}
+
+      {view === 'game' && activeGame !== 'tug' && activeGame !== 'tilt' && (
         <main className="wrap">
           <section className="panel" style={{ marginTop: 40, padding: 30, textAlign: 'center' }}>
             <h1>Game coming next!</h1>
-            <p>We're building Tug of War first. Mine Detection and Head Tilt Quiz will follow.</p>
+            <p>Mine Detection is coming next. Head Tilt Quiz and Tug of War are available now.</p>
             <button className="primary" onClick={() => setView('lobby')}><ArrowLeft size={16} /> Return to lobby</button>
           </section>
         </main>
