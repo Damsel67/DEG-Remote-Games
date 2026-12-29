@@ -12,7 +12,68 @@ import { supabase } from './supabase.js';
 import { sounds } from './sounds.js';
 import HeadTiltGame from './games/head-tilt/HeadTiltGame.jsx';
 
-const initialQuestionBanks = { tug: [], mine: [], tilt: [] };
+const HEAD_TILT_STARTER_QUESTIONS = [
+  { id: 'head-tilt-starter-01', q: "How many months have 28 days?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["1 month", "12 months"], answer: 1 },
+  { id: 'head-tilt-starter-02', q: "What gets bigger the more you remove from it?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["A hole", "A mountain"], answer: 0 },
+  { id: 'head-tilt-starter-03', q: "Which is heavier: 1kg of cotton or 1kg of iron?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Cotton", "They weigh the same"], answer: 1 },
+  { id: 'head-tilt-starter-04', q: "What has a head and a tail but no body?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["A snake", "A coin"], answer: 1 },
+  { id: 'head-tilt-starter-05', q: "If you overtake the person in second place, what position are you in?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["First place", "Second place"], answer: 1 },
+  { id: 'head-tilt-starter-06', q: "What is the English word that ends with \"MT\"?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Dreamt", "Bright"], answer: 0 },
+  { id: 'head-tilt-starter-07', q: "How many times can you subtract 5 from 25?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Once", "Five times"], answer: 0 },
+  { id: 'head-tilt-starter-08', q: "What has a thumb and four fingers but is not alive?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["A glove", "A mannequin"], answer: 0 },
+  { id: 'head-tilt-starter-09', q: "What is always in front of you but cannot be seen?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Your shadow", "The future"], answer: 1 },
+  { id: 'head-tilt-starter-10', q: "Which animal has three hearts?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Shark", "Octopus"], answer: 1 },
+  { id: 'head-tilt-starter-11', q: "If a rooster lays an egg on a rooftop, which side will it roll down?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Neither side", "The left side"], answer: 0 },
+  { id: 'head-tilt-starter-12', q: "What has 13 hearts but no other organs?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["A human", "A deck of cards"], answer: 1 },
+  { id: 'head-tilt-starter-13', q: "What comes once in a year, twice in a week, but never in a day?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["The letter A", "The letter E"], answer: 1 },
+  { id: 'head-tilt-starter-14', q: "How many sides does a circle have?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Two", "Four"], answer: 0 },
+  { id: 'head-tilt-starter-15', q: "What can you catch but cannot throw?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["A ball", "A cold"], answer: 1 },
+  { id: 'head-tilt-starter-16', q: "Which animal can taste with its feet?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Butterfly", "Parrot"], answer: 0 },
+  { id: 'head-tilt-starter-17', q: "What has a ring but no finger?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["A bracelet", "A telephone"], answer: 1 },
+  { id: 'head-tilt-starter-18', q: "If you have 6 eggs and break 2, fry 2 and eat 2, how many eggs remain?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["2", "4"], answer: 1 },
+  { id: 'head-tilt-starter-19', q: "Which continent lies in all four hemispheres?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Asia", "Africa"], answer: 1 },
+  { id: 'head-tilt-starter-20', q: "What can run but never walks?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Water", "A human"], answer: 0 },
+  { id: 'head-tilt-starter-21', q: "Which letter of the alphabet contains the most water?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["C", "W"], answer: 0 },
+  { id: 'head-tilt-starter-22', q: "What has an endless supply of letters but starts empty?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["A notebook", "A mailbox"], answer: 1 },
+  { id: 'head-tilt-starter-23', q: "What is so fragile that saying its name breaks it?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Silence", "Glass"], answer: 0 },
+  { id: 'head-tilt-starter-24', q: "How many animals of each kind did Moses take into the ark?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Two", "None"], answer: 1 },
+  { id: 'head-tilt-starter-25', q: "What belongs to you, but your friends use it more than you do?", category: 'Riddles & General Knowledge', difficulty: 'Easy', options: ["Your phone", "Your name"], answer: 1 },
+];
+
+const TUG_STARTER_QUESTIONS = [
+  { id: 'tug-starter-01', q: "What can travel around the world while staying in one corner?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A map", "A stamp", "A plane", "A compass"], answer: 1 },
+  { id: 'tug-starter-02', q: "The more you take, the more you leave behind. What are they?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Pictures", "Footsteps", "Money", "Memories"], answer: 1 },
+  { id: 'tug-starter-03', q: "What has a neck but no head?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A bottle", "A shirt", "A giraffe", "A guitar"], answer: 0 },
+  { id: 'tug-starter-04', q: "What has many teeth but cannot bite?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A shark", "A comb", "A crocodile", "A zipper"], answer: 1 },
+  { id: 'tug-starter-05', q: "What belongs to you but other people use it more than you do?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Your money", "Your phone", "Your name", "Your clothes"], answer: 2 },
+  { id: 'tug-starter-06', q: "What has one eye but cannot see?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A needle", "A potato", "A camera", "A storm"], answer: 0 },
+  { id: 'tug-starter-07', q: "What can you break without touching it?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A glass", "A promise", "A plate", "A stick"], answer: 1 },
+  { id: 'tug-starter-08', q: "What goes up but never comes down?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A balloon", "Smoke", "Your age", "An elevator"], answer: 2 },
+  { id: 'tug-starter-09', q: "What has cities but no houses, forests but no trees, and rivers but no water?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A dream", "A map", "A painting", "A book"], answer: 1 },
+  { id: 'tug-starter-10', q: "What can fill a room but takes up no space?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Smoke", "Furniture", "Light", "Water"], answer: 2 },
+  { id: 'tug-starter-11', q: "A farmer has 17 sheep. All but 9 run away. How many are left?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["8", "9", "17", "0"], answer: 1 },
+  { id: 'tug-starter-12', q: "If two's company and three's a crowd, what are four and five?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Nine", "Eight", "A crowd", "Forty-five"], answer: 0 },
+  { id: 'tug-starter-13', q: "A plane crashes on the border of two countries. Where do they bury the survivors?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Country A", "Country B", "At the border", "They don't bury survivors"], answer: 3 },
+  { id: 'tug-starter-14', q: "There are 10 fish in a tank. Two drown. How many are left?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["8", "10", "2", "0"], answer: 1 },
+  { id: 'tug-starter-15', q: "If you overtake the person in second place in a race, what position are you in?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["First", "Second", "Third", "Fourth"], answer: 1 },
+  { id: 'tug-starter-16', q: "A doctor gives you three pills and tells you to take one every 30 minutes. How long will it take to finish them?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["30 minutes", "60 minutes", "90 minutes", "120 minutes"], answer: 1 },
+  { id: 'tug-starter-17', q: "How many times can you subtract 10 from 100?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Once", "Twice", "Ten times", "Unlimited times"], answer: 0 },
+  { id: 'tug-starter-18', q: "What number comes next: 2, 4, 8, 16, 32, ___?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["48", "54", "64", "72"], answer: 2 },
+  { id: 'tug-starter-19', q: "If 5 machines make 5 toys in 5 minutes, how long will 100 machines take to make 100 toys?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["5 minutes", "20 minutes", "50 minutes", "100 minutes"], answer: 0 },
+  { id: 'tug-starter-20', q: "A man has four daughters, and each daughter has one brother. How many children does he have?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["4", "5", "8", "9"], answer: 1 },
+  { id: 'tug-starter-21', q: "Which animal can sleep standing up?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Horse", "Dog", "Rabbit", "Cat"], answer: 0 },
+  { id: 'tug-starter-22', q: "Which of these animals has three hearts?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Shark", "Octopus", "Dolphin", "Crocodile"], answer: 1 },
+  { id: 'tug-starter-23', q: "What is a group of crows called?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["A crowd", "A murder", "A team", "A flock"], answer: 1 },
+  { id: 'tug-starter-24', q: "Which fruit has its seeds on the outside?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Mango", "Orange", "Strawberry", "Banana"], answer: 2 },
+  { id: 'tug-starter-25', q: "Which animal's fingerprints are remarkably similar to human fingerprints?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Koala", "Lion", "Elephant", "Panda"], answer: 0 },
+  { id: 'tug-starter-26', q: "Which of these animals cannot jump?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Kangaroo", "Elephant", "Rabbit", "Frog"], answer: 1 },
+  { id: 'tug-starter-27', q: "What is the only mammal capable of true sustained flight?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Flying squirrel", "Bat", "Penguin", "Ostrich"], answer: 1 },
+  { id: 'tug-starter-28', q: "Which planet rotates almost on its side?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Mars", "Saturn", "Uranus", "Mercury"], answer: 2 },
+  { id: 'tug-starter-29', q: "What is the fear of long words humorously called?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["Claustrophobia", "Hippopotomonstrosesquipedaliophobia", "Acrophobia", "Arachnophobia"], answer: 1 },
+  { id: 'tug-starter-30', q: "Which came first, the chicken or the egg?", category: 'Brain Teasers & Fun Trivia', difficulty: 'Medium', options: ["The chicken", "The egg", "Both at once", "Neither"], answer: 1 },
+];
+
+const initialQuestionBanks = { tug: TUG_STARTER_QUESTIONS, mine: [], tilt: HEAD_TILT_STARTER_QUESTIONS };
 
 const games = [
   { id: 'tug', name: 'Tug of War', desc: 'Answer correctly to pull the rope towards your team.', tag: 'TEAM BATTLE', emoji: '🪢' },
@@ -1403,9 +1464,26 @@ function App() {
   const [questionBanks, setQuestionBanks] = useState(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('deg-question-banks-v1') || 'null');
-      return saved && typeof saved === 'object'
-        ? { tug: Array.isArray(saved.tug) ? saved.tug : [], mine: Array.isArray(saved.mine) ? saved.mine : [], tilt: Array.isArray(saved.tilt) ? saved.tilt : [] }
-        : initialQuestionBanks;
+      if (saved && typeof saved === 'object') {
+        const savedTug = Array.isArray(saved.tug) ? saved.tug : [];
+        const savedTilt = Array.isArray(saved.tilt) ? saved.tilt : [];
+        const savedTugIds = new Set(savedTug.map(question => question?.id));
+        const savedTiltIds = new Set(savedTilt.map(question => question?.id));
+        const missingTugQuestions = TUG_STARTER_QUESTIONS.filter(
+          question => !savedTugIds.has(question.id)
+        );
+        const missingTiltQuestions = HEAD_TILT_STARTER_QUESTIONS.filter(
+          question => !savedTiltIds.has(question.id)
+        );
+
+        return {
+          tug: [...savedTug, ...missingTugQuestions],
+          mine: Array.isArray(saved.mine) ? saved.mine : [],
+          tilt: [...savedTilt, ...missingTiltQuestions]
+        };
+      }
+
+      return initialQuestionBanks;
     } catch {
       return initialQuestionBanks;
     }
@@ -1428,7 +1506,22 @@ function App() {
     new URLSearchParams(window.location.search).get('room') || ''
   );
   const [joinName, setJoinName] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
 
+  const [playerEmoji, setPlayerEmoji] = useState(() => {
+    return window.localStorage.getItem('deg-player-emoji') || '😀';
+  });
+
+  const [soundEffectsOn, setSoundEffectsOn] = useState(() => {
+    return window.localStorage.getItem('deg-sound-effects') !== 'false';
+  });
+
+  const [backgroundMusicOn, setBackgroundMusicOn] = useState(() => {
+    return window.localStorage.getItem('deg-background-music') !== 'false';
+  });
+
+  const [settingsName, setSettingsName] = useState('');
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const questions = questionBanks[selectedGame] || [];
   const bankQuestions = questionBanks[questionBankGame] || [];
   const bankGameInfo = games.find(game => game.id === questionBankGame) || games[0];
@@ -1442,13 +1535,25 @@ function App() {
   }, [questionBanks]);
 
   // Separate background music for the lobby and active game. Existing sound effects are untouched.
-  useEffect(() => {
-    if (view === 'lobby') sounds.startMusic('lobby');
-    else if (view === 'game') sounds.startMusic('game');
-    else sounds.stopMusic();
+    useEffect(() => {
+    sounds.setSettings({
+  effects: soundEffectsOn,
+  scrolling: soundEffectsOn,
+  music: backgroundMusicOn
+});
+
+    if (!backgroundMusicOn) {
+      sounds.stopMusic();
+    } else if (view === 'lobby') {
+      sounds.startMusic('lobby');
+    } else if (view === 'game') {
+      sounds.startMusic('game');
+    } else {
+      sounds.stopMusic();
+    }
 
     return () => sounds.stopMusic();
-  }, [view]);
+  }, [view, soundEffectsOn, backgroundMusicOn]);
 
   const isHost = Boolean(room?.hostId && currentUserId && room.hostId === currentUserId);
   const code = room?.code || '------';
@@ -1689,7 +1794,29 @@ function App() {
           table: 'room_players',
           filter: `room_id=eq.${room.id}`
         },
-        () => {
+        payload => {
+          // Announce a newly joined player to everyone already in the room.
+          if (
+            payload.eventType === 'INSERT' &&
+            payload.new?.user_id !== currentUserId
+          ) {
+            const playerName = String(
+              payload.new?.display_name || ''
+            ).trim();
+
+            if (playerName && 'speechSynthesis' in window) {
+              const greeting = new SpeechSynthesisUtterance(
+                `Welcome, ${playerName}!`
+              );
+
+              greeting.rate = 0.95;
+              greeting.pitch = 1;
+              greeting.volume = 1;
+
+              window.speechSynthesis.speak(greeting);
+            }
+          }
+
           loadRoomPlayers(room.id).catch(error =>
             console.error('Could not refresh players:', error)
           );
@@ -1730,7 +1857,7 @@ function App() {
       supabase.removeChannel(playerChannel);
       supabase.removeChannel(roomChannel);
     };
-  }, [room?.id]);
+  }, [room?.id, currentUserId]);
 
   async function startGame(id) {
     if (!isHost) return;
@@ -1884,9 +2011,67 @@ function App() {
     players.filter(player => !hostPlayer(player)).every(player => player.team);
 
   const selectedGameInfo = games.find(game => game.id === selectedGame);
+  async function savePlayerSettings() {
+    const newName = settingsName.trim();
 
+    if (!newName) {
+      setNotice('Enter a display name before saving.');
+      return;
+    }
+
+    setSettingsSaving(true);
+
+    try {
+      if (room?.id && currentUserId) {
+        const { error } = await supabase
+          .from('room_players')
+          .update({ display_name: newName })
+          .eq('room_id', room.id)
+          .eq('user_id', currentUserId);
+
+        if (error) throw error;
+
+        await loadRoomPlayers(room.id);
+      }
+
+      setJoinName(newName);
+
+      window.localStorage.setItem('deg-player-emoji', playerEmoji);
+      window.localStorage.setItem('deg-sound-effects', String(soundEffectsOn));
+      window.localStorage.setItem('deg-background-music', String(backgroundMusicOn));
+
+      sounds.setSettings({
+        effects: soundEffectsOn,
+        music: backgroundMusicOn
+      });
+
+      setNotice('Your settings have been saved.');
+      setShowSettings(false);
+    } catch (error) {
+      console.error('Could not save player settings:', error);
+      setNotice(error.message || 'Could not save your settings.');
+    } finally {
+      setSettingsSaving(false);
+    }
+  }
   return (
-    <div className="app">
+    <div
+      className="app"
+      onPointerOver={(event) => {
+        const target = event.target.closest('button:not(:disabled), [role="button"]:not([aria-disabled="true"])');
+        if (target && !target.contains(event.relatedTarget)) {
+          sounds.unlock();
+          sounds.hover();
+        }
+      }}
+      onClickCapture={(event) => {
+        const target = event.target.closest('button:not(:disabled), [role="button"]:not([aria-disabled="true"])');
+        if (target) {
+          sounds.unlock();
+          sounds.select();
+        }
+      }}
+    >
       <header className="topbar">
         <button className="brand" onClick={() => setView(room ? 'lobby' : 'home')}>
           <span className="brand-mark">D!</span>
@@ -1896,7 +2081,18 @@ function App() {
         <div className="top-right">
           <span className="live-dot" />
           <span>GAME NIGHT MODE</span>
-          <button className="icon-btn" title="Settings"><Settings size={18} /></button>
+          <button
+  className="icon-btn"
+  title="Settings"
+  onClick={() => {
+    setSettingsName(
+      players.find(player => player.userId === currentUserId)?.name || joinName || ''
+    );
+    setShowSettings(true);
+  }}
+>
+  <Settings size={18} />
+</button>
         </div>
       </header>
 
@@ -2189,7 +2385,7 @@ function App() {
 
                   <div className="round-control">
                     <label className="setting-label">QUESTIONS PER GAME <b>{rounds}</b></label>
-                    <input type="range" min="1" max="10" value={rounds} onChange={event => setRounds(Number(event.target.value))} />
+                    <input type="range" min="1" max="30" value={rounds} onChange={event => setRounds(Number(event.target.value))} />
                   </div>
 
                   <div className="game-control-actions">
@@ -2368,6 +2564,143 @@ function App() {
             <button className="primary" onClick={() => setView('lobby')}><ArrowLeft size={16} /> Return to lobby</button>
           </section>
         </main>
+      )}
+
+      {showSettings && (
+        <div
+          role="presentation"
+          onClick={() => setShowSettings(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10000,
+            background: 'rgba(15, 12, 25, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 18,
+            overflowY: 'auto'
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settings-title"
+            onClick={event => event.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              background: '#fff',
+              color: '#171717',
+              border: '3px solid #171717',
+              borderRadius: 18,
+              padding: 24,
+              boxShadow: '8px 8px 0 #171717'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 20 }}>
+              <div>
+                <div className="eyebrow">MAKE IT YOURS</div>
+                <h2 id="settings-title" style={{ margin: '5px 0 0', fontSize: 28 }}>Settings</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close settings"
+                title="Close settings"
+                onClick={() => setShowSettings(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <label htmlFor="settings-display-name" style={{ display: 'block', fontWeight: 800, marginBottom: 8 }}>
+              DISPLAY NAME
+            </label>
+            <input
+              id="settings-display-name"
+              className="text-input"
+              type="text"
+              maxLength={24}
+              value={settingsName}
+              onChange={event => setSettingsName(event.target.value)}
+              placeholder="Enter your display name"
+              style={{ width: '100%', boxSizing: 'border-box', marginBottom: 20 }}
+            />
+
+            <div style={{ fontWeight: 800, marginBottom: 10 }}>CHOOSE YOUR EMOJI</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 8, marginBottom: 22 }}>
+              {['😀', '😎', '🤩', '🥳', '🤪', '😂', '😈', '👻', '🤖', '🐸', '🐼', '🦄'].map(emoji => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => setPlayerEmoji(emoji)}
+                  aria-label={`Choose ${emoji}`}
+                  aria-pressed={playerEmoji === emoji}
+                  style={{
+                    minHeight: 48,
+                    border: playerEmoji === emoji ? '3px solid #7c3aed' : '2px solid #d4d4d4',
+                    borderRadius: 10,
+                    background: playerEmoji === emoji ? '#f1eaff' : '#fff',
+                    fontSize: 25,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ fontWeight: 800, marginBottom: 10 }}>SOUND SETTINGS</div>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 0', borderTop: '1px solid #e5e5e5', cursor: 'pointer' }}>
+              <span>
+                <b style={{ display: 'block' }}>Sound effects</b>
+                <small style={{ color: '#666' }}>Hover, clicks and game sound effects</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={soundEffectsOn}
+                onChange={event => setSoundEffectsOn(event.target.checked)}
+                style={{ width: 20, height: 20, accentColor: '#7c3aed' }}
+              />
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 0', borderTop: '1px solid #e5e5e5', borderBottom: '1px solid #e5e5e5', cursor: 'pointer' }}>
+              <span>
+                <b style={{ display: 'block' }}>Background music</b>
+                <small style={{ color: '#666' }}>Lobby and game background music</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={backgroundMusicOn}
+                onChange={event => setBackgroundMusicOn(event.target.checked)}
+                style={{ width: 20, height: 20, accentColor: '#7c3aed' }}
+              />
+            </label>
+
+            <div style={{ display: 'flex', gap: 10, marginTop: 22 }}>
+              <button
+                type="button"
+                className="primary"
+                onClick={savePlayerSettings}
+                disabled={settingsSaving}
+                style={{ flex: 1 }}
+              >
+                {settingsSaving ? 'Saving...' : 'Save settings'}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setShowSettings(false)}
+                disabled={settingsSaving}
+              >
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
       )}
 
       <footer>
