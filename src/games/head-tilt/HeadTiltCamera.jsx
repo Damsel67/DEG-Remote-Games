@@ -13,7 +13,6 @@ const VISION_WASM =
 const FACE_MODEL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
-// Load MediaPipe using its ES module.
 async function loadFaceLandmarkerScript() {
   const module = await import(
     /* @vite-ignore */
@@ -21,35 +20,47 @@ async function loadFaceLandmarkerScript() {
   );
 
   const vision = module.default || module;
-
-  const FaceLandmarker =
-    vision.FaceLandmarker || module.FaceLandmarker;
-
-  const FilesetResolver =
-    vision.FilesetResolver || module.FilesetResolver;
+  const FaceLandmarker = vision.FaceLandmarker || module.FaceLandmarker;
+  const FilesetResolver = vision.FilesetResolver || module.FilesetResolver;
 
   if (!FaceLandmarker || !FilesetResolver) {
-    throw new Error('MediaPipe could not initialize.');
+    throw new Error('Face detection could not be loaded.');
   }
 
   return { FaceLandmarker, FilesetResolver };
 }
 
-// Initialize face detection using CPU processing.
 async function createLandmarker() {
   const { FaceLandmarker, FilesetResolver } =
     await loadFaceLandmarkerScript();
 
   const fileset = await FilesetResolver.forVisionTasks(VISION_WASM);
 
-  return FaceLandmarker.createFromOptions(fileset, {
+  const options = {
     baseOptions: {
       modelAssetPath: FACE_MODEL,
-      delegate: 'CPU'
+      delegate: 'GPU'
     },
     runningMode: 'VIDEO',
-    numFaces: 1
-  });
+    numFaces: 1,
+    minFaceDetectionConfidence: 0.45,
+    minFacePresenceConfidence: 0.45,
+    minTrackingConfidence: 0.45
+  };
+
+  try {
+    return await FaceLandmarker.createFromOptions(fileset, options);
+  } catch (error) {
+    console.warn('GPU unavailable. Switching to CPU.', error);
+
+    return FaceLandmarker.createFromOptions(fileset, {
+      ...options,
+      baseOptions: {
+        modelAssetPath: FACE_MODEL,
+        delegate: 'CPU'
+      }
+    });
+  }
 }
 
 export default function HeadTiltCamera({
@@ -65,9 +76,12 @@ export default function HeadTiltCamera({
   const landmarkerRef = useRef(null);
   const animationRef = useRef(null);
   const callbacksRef = useRef({});
+  const startingRef = useRef(false);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [faceVisible, setFaceVisible] = useState(false);
+  const [cameraStarted, setCameraStarted] = useState(false);
+  const [cameraError, setCameraError] = useState('');
 
   callbacksRef.current = {
     onDirection,
@@ -76,270 +90,267 @@ export default function HeadTiltCamera({
     onDetectedDirection
   };
 
-  useEffect(() => {
-    if (!active || submitted) return undefined;
+  function stopCamera() {
+    if (animationRef.current) {
+      cancelAnimationFrame(animationRef.current);
+    }
 
-    let cancelled = false;
-    let stream = null;
+    animationRef.current = null;
 
-    let previousDirection = null;
-    let previousFrames = 0;
-    let directionSent = false;
+    if (landmarkerRef.current) {
+      landmarkerRef.current.close();
+      landmarkerRef.current = null;
+    }
 
-    let lastFaceVisible = false;
-    let neutralSamples = [];
-    let neutralAngle = null;
-    let lastStatus = '';
-
-    const reportStatus = (message) => {
-      if (message !== lastStatus) {
-        lastStatus = message;
-        callbacksRef.current.onStatusChange?.(message);
-      }
-    };
-
-    const stopTracks = () => {
-      if (stream) {
-        stream.getTracks().forEach((track) => track.stop());
-        stream = null;
-      }
-
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
       streamRef.current = null;
-    };
+    }
 
-    async function startCamera() {
-      try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error(
-            'Camera access requires HTTPS or localhost.'
-          );
-        }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
 
-        reportStatus('Requesting camera access...');
+    setCameraReady(false);
+    setFaceVisible(false);
+    setCameraStarted(false);
+  }
 
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: 'user',
-            width: { ideal: 640 },
-            height: { ideal: 480 }
-          },
-          audio: false
-        });
+  useEffect(() => {
+    if (!active || submitted) {
+      stopCamera();
+    }
 
-        if (cancelled) {
-          stopTracks();
-          return;
-        }
+    return () => stopCamera();
+  }, [active, submitted]);
 
-        streamRef.current = stream;
+  async function startCamera() {
+    if (
+      startingRef.current ||
+      cameraStarted ||
+      !active ||
+      submitted
+    ) return;
 
-        if (!videoRef.current) {
-          throw new Error('Camera preview is unavailable.');
-        }
+    startingRef.current = true;
+    setCameraError('');
+    callbacksRef.current.onError?.('');
 
-        videoRef.current.srcObject = stream;
+    callbacksRef.current.onStatusChange?.(
+      'Requesting camera permission...'
+    );
 
-        await videoRef.current.play();
-
-        reportStatus('Camera connected. Loading face detection...');
-
-        const landmarker = await createLandmarker();
-
-        if (cancelled) {
-          landmarker.close();
-          stopTracks();
-          return;
-        }
-
-        landmarkerRef.current = landmarker;
-
-        setCameraReady(true);
-
-        reportStatus(
-          'Camera ready. Keep your head straight while it calibrates.'
+    try {
+      if (
+        !window.isSecureContext ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        throw new Error(
+          'Camera access requires HTTPS. Open the secure game website.'
         );
+      }
 
-        const detect = () => {
-          if (
-            cancelled ||
-            !videoRef.current ||
-            !landmarkerRef.current
-          ) {
-            return;
+      let stream;
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'user' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 24, max: 30 }
           }
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: 'user' }
+        });
+      }
 
-          try {
-            if (videoRef.current.readyState >= 2) {
-              const result =
-                landmarkerRef.current.detectForVideo(
-                  videoRef.current,
-                  performance.now()
-                );
+      streamRef.current = stream;
 
-              const landmarks = result.faceLandmarks?.[0];
-              const visible = Boolean(landmarks);
+      const video = videoRef.current;
 
-              if (visible !== lastFaceVisible) {
-                lastFaceVisible = visible;
-                setFaceVisible(visible);
+      if (!video) {
+        throw new Error('Camera preview could not be opened.');
+      }
+
+      video.srcObject = stream;
+      video.setAttribute('playsinline', 'true');
+      video.muted = true;
+
+      await video.play();
+
+      callbacksRef.current.onStatusChange?.(
+        'Camera connected. Loading face detection...'
+      );
+
+      const landmarker = await createLandmarker();
+      landmarkerRef.current = landmarker;
+
+      setCameraStarted(true);
+      setCameraReady(true);
+
+      let neutralSamples = [];
+      let neutralAngle = null;
+      let previousDirection = null;
+      let previousFrames = 0;
+      let directionSent = false;
+      let lastFaceVisible = false;
+      let lastStatus = '';
+
+      function reportStatus(message) {
+        if (message !== lastStatus) {
+          lastStatus = message;
+          callbacksRef.current.onStatusChange?.(message);
+        }
+      }
+
+      function detect() {
+        if (
+          !videoRef.current ||
+          !landmarkerRef.current ||
+          !streamRef.current
+        ) return;
+
+        try {
+          if (videoRef.current.readyState >= 2) {
+            const result = landmarkerRef.current.detectForVideo(
+              videoRef.current,
+              performance.now()
+            );
+
+            const landmarks = result.faceLandmarks?.[0];
+            const visible = Boolean(landmarks);
+
+            if (visible !== lastFaceVisible) {
+              lastFaceVisible = visible;
+              setFaceVisible(visible);
+            }
+
+            if (!landmarks) {
+              neutralSamples = [];
+              neutralAngle = null;
+              previousDirection = null;
+              previousFrames = 0;
+              directionSent = false;
+
+              reportStatus(
+                'Face not detected. Keep your full face visible.'
+              );
+
+              callbacksRef.current.onDetectedDirection?.(null);
+            } else if (neutralAngle === null) {
+              const angle = getEyeLineAngle(landmarks);
+
+              if (angle !== null) {
+                neutralSamples.push(angle);
               }
 
-              // No face detected.
-              if (!landmarks) {
-                neutralSamples = [];
-                neutralAngle = null;
+              if (neutralSamples.length >= 10) {
+                const sin = neutralSamples.reduce(
+                  (sum, value) => sum + Math.sin(value),
+                  0
+                );
 
+                const cos = neutralSamples.reduce(
+                  (sum, value) => sum + Math.cos(value),
+                  0
+                );
+
+                neutralAngle = Math.atan2(sin, cos);
+
+                reportStatus(
+                  'Ready! Tilt your head LEFT or RIGHT.'
+                );
+              } else {
+                reportStatus(
+                  'Calibrating — look straight at the screen...'
+                );
+              }
+
+              callbacksRef.current.onDetectedDirection?.(null);
+            } else {
+              const direction = getTiltDirection(
+                landmarks,
+                0.075,
+                neutralAngle
+              );
+
+              callbacksRef.current.onDetectedDirection?.(direction);
+
+              if (!direction) {
                 previousDirection = null;
                 previousFrames = 0;
                 directionSent = false;
 
                 reportStatus(
-                  'Looking for your face. Keep your face visible.'
+                  'Ready! Tilt your head LEFT or RIGHT.'
                 );
-
-                callbacksRef.current.onDetectedDirection?.(null);
-              }
-
-              // Calibrate the player's normal head position.
-              else if (neutralAngle === null) {
-                const angle = getEyeLineAngle(landmarks);
-
-                if (angle !== null) {
-                  neutralSamples.push(angle);
-                }
-
-                if (neutralSamples.length >= 18) {
-                  const sin = neutralSamples.reduce(
-                    (sum, value) => sum + Math.sin(value),
-                    0
-                  );
-
-                  const cos = neutralSamples.reduce(
-                    (sum, value) => sum + Math.cos(value),
-                    0
-                  );
-
-                  neutralAngle = Math.atan2(sin, cos);
-
-                  reportStatus(
-                    'Ready! Tilt your head LEFT or RIGHT.'
-                  );
-                } else {
-                  reportStatus(
-                    'Calibrating — keep your head straight...'
-                  );
-                }
-
-                callbacksRef.current.onDetectedDirection?.(null);
-              }
-
-              // Detect head movement after calibration.
-              else {
-                const direction = getTiltDirection(
-                  landmarks,
-                  undefined,
-                  neutralAngle
-                );
-
-                callbacksRef.current.onDetectedDirection?.(
+              } else {
+                const stable = countStableDirection(
+                  previousDirection,
+                  previousFrames,
                   direction
                 );
 
-                if (!direction) {
-                  previousDirection = null;
-                  previousFrames = 0;
-                  directionSent = false;
+                previousDirection = stable.direction;
+                previousFrames = stable.frames;
+
+                if (stable.stable && !directionSent) {
+                  directionSent = true;
 
                   reportStatus(
-                    'Ready! Tilt your head LEFT or RIGHT.'
-                  );
-                } else {
-                  const stableResult = countStableDirection(
-                    previousDirection,
-                    previousFrames,
-                    direction
+                    `Detected ${stable.direction.toUpperCase()} — answer selected.`
                   );
 
-                  previousDirection = stableResult.direction;
-                  previousFrames = stableResult.frames;
-
-                  if (
-                    stableResult.stable &&
-                    !directionSent
-                  ) {
-                    directionSent = true;
-
-                    reportStatus(
-                      `Detected ${stableResult.direction.toUpperCase()} — answer selected.`
-                    );
-
-                    callbacksRef.current.onDirection?.(
-                      stableResult.direction
-                    );
-                  }
+                  callbacksRef.current.onDirection?.(
+                    stable.direction
+                  );
                 }
               }
             }
-          } catch (error) {
-            console.error(
-              'Head Tilt detection frame failed:',
-              error
-            );
           }
-
-          if (!cancelled) {
-            animationRef.current =
-              requestAnimationFrame(detect);
-          }
-        };
-
-        detect();
-      } catch (error) {
-        console.error(
-          'Head Tilt camera setup failed:',
-          error
-        );
-
-        if (!cancelled) {
-          setCameraReady(false);
-
-          callbacksRef.current.onError?.(
-            'Camera or face detection is unavailable. Allow camera access and use the LEFT / RIGHT buttons instead.'
-          );
-
-          reportStatus(
-            'Manual answer mode — use the LEFT / RIGHT buttons.'
-          );
+        } catch (error) {
+          console.error('Head Tilt detection failed:', error);
         }
+
+        animationRef.current = requestAnimationFrame(detect);
       }
+
+      detect();
+    } catch (error) {
+      console.error('Head Tilt camera setup failed:', error);
+
+      stopCamera();
+
+      let message = error?.message || 'Camera could not start.';
+
+      if (
+        error?.name === 'NotAllowedError' ||
+        error?.name === 'PermissionDeniedError'
+      ) {
+        message =
+          'Camera permission was blocked. Allow camera access for this website in your browser settings, then tap Enable camera again.';
+      } else if (error?.name === 'NotFoundError') {
+        message = 'No camera was found on this device.';
+      } else if (error?.name === 'NotReadableError') {
+        message =
+          'The camera is being used by another app. Close that app and try again.';
+      }
+
+      setCameraError(message);
+      callbacksRef.current.onError?.(message);
+
+      callbacksRef.current.onStatusChange?.(
+        'Camera unavailable. You can still answer manually.'
+      );
+    } finally {
+      startingRef.current = false;
     }
-
-    startCamera();
-
-    return () => {
-      cancelled = true;
-
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
-
-      animationRef.current = null;
-
-      if (landmarkerRef.current) {
-        landmarkerRef.current.close();
-        landmarkerRef.current = null;
-      }
-
-      stopTracks();
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
-      }
-
-      setCameraReady(false);
-      setFaceVisible(false);
-    };
-  }, [active, submitted]);
+  }
 
   return (
     <div className="head-tilt-camera">
@@ -352,21 +363,35 @@ export default function HeadTiltCamera({
         className="head-tilt-camera-video"
       />
 
+      {!cameraStarted && active && !submitted && (
+        <button
+          type="button"
+          className="head-tilt-camera-start"
+          onClick={startCamera}
+        >
+          Enable camera
+        </button>
+      )}
+
       <span className="head-tilt-camera-indicator">
         <span
-          className={
-            cameraReady
-              ? 'head-tilt-camera-dot is-ready'
-              : 'head-tilt-camera-dot'
-          }
+          className={`head-tilt-camera-dot ${
+            cameraReady ? 'is-ready' : ''
+          }`}
         />
 
         {cameraReady
           ? faceVisible
             ? 'Camera ready · Face detected'
             : 'Camera ready · Looking for face'
-          : 'Connecting camera'}
+          : 'Camera not enabled'}
       </span>
+
+      {cameraError && (
+        <p className="head-tilt-camera-error" role="alert">
+          {cameraError}
+        </p>
+      )}
     </div>
   );
 }
